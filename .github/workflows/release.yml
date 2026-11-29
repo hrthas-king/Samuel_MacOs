@@ -1,0 +1,84 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.x'
+          cache: false
+      - name: Validate
+        shell: pwsh
+        run: ./scripts/verify.ps1
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.x'
+          cache: false
+      - name: Cross-compile Windows single executable
+        env:
+          CGO_ENABLED: '0'
+          GOOS: windows
+          GOARCH: ${{ matrix.arch }}
+          RELEASE_VERSION: ${{ github.ref_name }}
+          RELEASE_ARCH: ${{ matrix.arch }}
+        run: |
+          mkdir -p dist
+          go build -trimpath -ldflags "-s -w -H=windowsgui -X main.version=$RELEASE_VERSION" -o "dist/Samuel.exe" ./cmd/pulsebar
+      - name: Bundle documentation
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
+          RELEASE_ARCH: ${{ matrix.arch }}
+        run: |
+          cp README.md LICENSE assets/Samuel.ico dist/
+          cp -r docs dist/
+          mkdir -p dist/assets
+          cp assets/fluent-*.png dist/assets/
+          cp assets/capitalization-*.png dist/assets/
+          cp assets/valuation-*.png dist/assets/
+          cd dist
+          zip -r "Samuel-$RELEASE_VERSION-windows-$RELEASE_ARCH.zip" Samuel.exe Samuel.ico README.md LICENSE docs assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}
+          path: dist/*.zip
+          retention-days: 7
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - name: Checksums and GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          cd release
+          sha256sum *.zip > SHA256SUMS.txt
+          gh release create "$RELEASE_TAG" *.zip SHA256SUMS.txt --verify-tag --generate-notes --title "Samuel $RELEASE_TAG"
