@@ -1,5 +1,19 @@
 # 验证记录 (Validation)
 
+## macOS 1.5.1 主题外观、缩写分组与二级记账分类
+
+- **主题外观持久化与跨端配置测试**：[`config_test.go`](../internal/config/config_test.go) 的 `TestThemeConfigRoundTrip` 验证默认 `system`、`light`/`dark`/`system` 往返持久化及非法主题值拦截；`scripts/check-macos-bundle.py` 向编译后的 `SamuelData` 发送 `theme: "dark"` 验证输出帧与 `config.json` 同步写入。
+- **全仓 Go 单元测试与跨平台验证**：`gofmt -l cmd internal` 洁净；`CGO_ENABLED=0 go test -count=1 ./...` 全部 10 个含测试 Go 包通过（含 `internal/bookkeeping` 7 组完整单测与 `internal/ui` `TestGroupShortLabels`），`go vet ./...` 通过；`GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...`、`go vet ./...` 与 `go test -exec=true ./...` 全部 12 个含测试包交叉编译通过。
+- **Universal 打包与回归**：版本字段（`macos/Info.plist` 两个字段与 `Samuel --version` / `SamuelData --version`）均为 `1.5.1`；`Samuel-1.5.1-macos-universal.zip`（SHA-256 `9ae40722ebecab424f941a7e00543a7d34de109efb7667b87e4f244d874f331b`）解压后通过 `codesign --verify --deep --strict`、`lipo -archs` 双架构检查与 `scripts/check-macos-bundle.py` 全链路检验（含 `ChartWindowTests` 与 `BookkeepingChartTests`），并覆盖安装至 `/Applications/Samuel.app` 启动运行。
+
+## macOS 1.5.0 记账与报表
+
+- **Go 单元测试与跨平台静态检查**：`gofmt -l cmd internal` 无未格式化文件；`CGO_ENABLED=0 go test -count=1 ./...`、`go vet ./...` 全部通过（含新增 `internal/bookkeeping` 账本持久/旧文件保护、对账与边界测试、报表闰年/跨年/负结余/未知期初、原生 `.xlsx` 快照隔离导出测试，以及既有 `internal/portfolio`、`internal/market`、`internal/us_market_sentinel` 等全部包）；`GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...`、`go vet ./...` 与 `go test -exec=true ./...` 均通过。
+- **SwiftUI / 原生绘图测试**：`macos/*.swift` 零警告通过 macOS 13+ arm64/x86_64 双架构编译；独立编译运行 `tests/macos/ChartWindowTests.swift` 与 `tests/macos/BookkeepingChartTests.swift`（覆盖空期、负结余对称零线、平值全零补白、闰年 2 月 29 日与 12 个月横轴刻度与取点命中），全部断言通过。
+- **Universal 包构建、签名与回归（`scripts/check-macos-bundle.py`）**：`Info.plist` 两个版本字段以及 `Samuel --version`、`SamuelData --version` 均报告 `1.5.0`；`Samuel-1.5.0-macos-universal.zip`（SHA-256 `10d25038e9c9d6e51ce7a5e7764516718e35a15c5c0ad1a6ab7c61d3a4e58eff`）解压后通过 `codesign --verify --deep --strict`、双架构 `lipo -archs` 校验及 `--check-feed` / `--check-sentinel` / `--check-portfolio` / `--check-bookkeeping`（含行情分组缩写字段 `shortName` 与一/二级分类汇总验证）。
+- **对账数字与 Excel 验证**：在隔离离线环境中针对 `SamuelData` 执行了「期初 1,000 元、一/二月预算 100 元 → 1/31 收入 200 元+支出 80 元（1,120 元、80% 接近上限预警）→ 重复请求幂等与过期版本拦截 → 支出移至 2/1（一月回 1,200 元 0%、二月 1,120 元 80%）→ 改为 100 元（100% 已用完）→ 锁定导出 → 删除恢复 1,200 元（0%）」全链路验证，核对导出工作表为 `["流水", "月度预算", "收支与现金汇总"]` 且保留精确数值与百分比单元格，快照在随后删除操作下保持不变。
+- **1.4.0 → 1.5.0 → 1.4.0 → 1.5.0 往返升级与回退验证**：以真实编译产物 `Samuel-1.4.0-macos-universal.zip` 与 `Samuel-1.5.0-macos-universal.zip` 共用同一隔离临时目录 `SAMUEL_CONFIG` 执行四轮读写，实测每一步后 `config.json`、`portfolio.json`、`us_market_sentinel/.env` 与 `bookkeeping.json` 的 SHA-256 完全一致，旧持仓现金 `98995.0`、持仓 `000001`、宏观配置与新增生活流水均无损保留。
+
 ## macOS 1.3.1
 
 - 安装版在临时配置下通过 FRED 公开 CSV 读取全部七个宏观序列，同次研判取得 VIX、CNN 指数及近 48 小时快讯。

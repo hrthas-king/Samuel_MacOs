@@ -9,8 +9,11 @@ import (
 )
 
 func GroupLabel(language string, group market.GroupSpec) string { return groupLabel(language, group) }
-func QuoteName(language string, view market.View) string        { return quoteName(language, view) }
-func QuoteTime(language string, q *market.Quote) string         { return chartTimeText(language, q) }
+func GroupShortLabel(language string, group market.GroupSpec) string {
+	return groupShortLabel(language, group)
+}
+func QuoteName(language string, view market.View) string { return quoteName(language, view) }
+func QuoteTime(language string, q *market.Quote) string  { return chartTimeText(language, q) }
 func SessionName(language string, view market.View) string {
 	return locale.Text(language, chartSession(view.EffectiveState()))
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hrthas-king/Samuel/internal/config"
+	"github.com/hrthas-king/Samuel/internal/localfile"
 )
 
 const DefaultAccountName = "默认账户"
@@ -129,45 +130,12 @@ func SaveLedgerTo(path string, ledger Ledger) error {
 	if _, err := Replay(ledger); err != nil {
 		return err
 	}
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
 	data, err := json.MarshalIndent(ledger, "", "  ")
 	if err != nil {
 		return err
 	}
 	data = append(data, '\n')
-	f, err := os.CreateTemp(dir, "portfolio-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpName := f.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpName)
-		}
-	}()
-	if _, err = f.Write(data); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err = f.Sync(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err = f.Close(); err != nil {
-		return err
-	}
-	if err = os.Chmod(tmpName, 0600); err != nil {
-		return err
-	}
-	if err = os.Rename(tmpName, path); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
+	return localfile.Write(path, "portfolio-*.tmp", data, 0700, 0600)
 }
 
 // Replay deterministically computes balances, holdings, and realized P&L from

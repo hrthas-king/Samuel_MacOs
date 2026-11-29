@@ -1,265 +1,47 @@
 package portfolio
 
 import (
-	"archive/zip"
-	"bytes"
-	"encoding/xml"
 	"fmt"
 	"io"
-	"math"
-	"os"
-	"path/filepath"
-	"strconv"
 	"strings"
+
+	"github.com/hrthas-king/Samuel/internal/xlsx"
 )
 
-const (
-	styleGeneral    = 0
-	styleHeader     = 1
-	styleTitle      = 2
-	styleText       = 3
-	styleAmount     = 4
-	styleAmountSign = 5
-	stylePrice3     = 6
-	stylePrice2     = 7
-	styleShares     = 8
-	stylePercent    = 9
-	stylePctSign    = 10
-	styleFX         = 11
-	styleTotalAmt   = 12
-	styleTotalSign  = 13
-	styleTotalPct   = 14
-	styleTotalText  = 15
-)
-
-type xlsxCellKind int
-
-const (
-	cellEmpty xlsxCellKind = iota
-	cellText
-	cellNumber
-)
-
-type xlsxCell struct {
-	kind  xlsxCellKind
-	text  string
-	num   float64
-	style int
-}
-
-func textCell(s string, style int) xlsxCell {
-	if s == "" {
-		return xlsxCell{kind: cellEmpty, style: style}
-	}
-	return xlsxCell{kind: cellText, text: sanitizeXMLString(s), style: style}
-}
-
-func numCell(v float64, style int) xlsxCell {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return xlsxCell{kind: cellEmpty, style: style}
-	}
-	return xlsxCell{kind: cellNumber, num: v, style: style}
-}
-
-func optNumCell(v *float64, style int) xlsxCell {
-	if v == nil {
-		return xlsxCell{kind: cellEmpty, style: style}
-	}
-	return numCell(*v, style)
-}
-
-func optPctCell(pct *float64, style int) xlsxCell {
-	if pct == nil {
-		return xlsxCell{kind: cellEmpty, style: style}
-	}
-	return numCell(*pct/100.0, style)
-}
-
-func emptyCell(style int) xlsxCell {
-	return xlsxCell{kind: cellEmpty, style: style}
-}
-
-func sanitizeXMLString(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	for _, r := range s {
-		if r == '\t' || r == '\n' || r == '\r' || r >= 0x20 {
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
-}
-
-func xmlEscape(s string) string {
-	var buf bytes.Buffer
-	_ = xml.EscapeText(&buf, []byte(sanitizeXMLString(s)))
-	return buf.String()
-}
-
-func colRef(col int) string {
-	// 1-based column index -> A, B, ..., Z, AA, AB...
-	var out []byte
-	for col > 0 {
-		col--
-		out = append([]byte{byte('A' + col%26)}, out...)
-		col /= 26
-	}
-	return string(out)
-}
-
-func cellRef(col, row int) string {
-	return colRef(col) + strconv.Itoa(row)
-}
-
-type sharedStringPool struct {
-	index map[string]int
-	items []string
-}
-
-func newSharedStringPool() *sharedStringPool {
-	return &sharedStringPool{index: make(map[string]int)}
-}
-
-func (p *sharedStringPool) intern(s string) int {
-	if idx, ok := p.index[s]; ok {
-		return idx
-	}
-	idx := len(p.items)
-	p.index[s] = idx
-	p.items = append(p.items, s)
-	return idx
-}
-
-type xlsxSheet struct {
-	name   string
-	rows   [][]xlsxCell
-	widths []float64
-}
-
-// ExportXLSX writes an atomic, standalone .xlsx workbook from an immutable ExportBundle.
-func ExportXLSX(bundle ExportBundle, destPath string) error {
-	if strings.TrimSpace(destPath) == "" {
-		return fmt.Errorf("导出路径不能为空")
-	}
-	var buf bytes.Buffer
-	if err := WriteXLSX(bundle, &buf); err != nil {
-		return err
-	}
-	dir := filepath.Dir(destPath)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".samuel-export-*.xlsx.tmp")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpName)
-		}
-	}()
-	if _, err := tmp.Write(buf.Bytes()); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmpName, 0644); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpName, destPath); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
-}
-
-// WriteXLSX encodes the 3-sheet portfolio workbook directly into w using pure Go stdlib.
-func WriteXLSX(bundle ExportBundle, w io.Writer) error {
+func portfolioSheets(bundle ExportBundle) []xlsx.Sheet {
 	snap := bundle.Snapshot
-	sheets := []xlsxSheet{
-		buildOverviewSheet(snap),
-		buildHoldingsSheet(snap),
-		buildTransactionsSheet(snap),
-	}
-
-	pool := newSharedStringPool()
-	for i := range sheets {
-		for r := range sheets[i].rows {
-			for c := range sheets[i].rows[r] {
-				cell := &sheets[i].rows[r][c]
-				if cell.kind == cellText {
-					pool.intern(cell.text)
-				}
-			}
-		}
-	}
-
-	zw := zip.NewWriter(w)
-	writeFile := func(name string, data []byte) error {
-		f, err := zw.Create(name)
-		if err != nil {
-			return err
-		}
-		_, err = f.Write(data)
-		return err
-	}
-
-	if err := writeFile("[Content_Types].xml", contentTypesXML(len(sheets))); err != nil {
-		return err
-	}
-	if err := writeFile("_rels/.rels", rootRelsXML()); err != nil {
-		return err
-	}
-	if err := writeFile("xl/workbook.xml", workbookXML(sheets)); err != nil {
-		return err
-	}
-	if err := writeFile("xl/_rels/workbook.xml.rels", workbookRelsXML(len(sheets))); err != nil {
-		return err
-	}
-	if err := writeFile("xl/styles.xml", stylesXML()); err != nil {
-		return err
-	}
-	if err := writeFile("xl/sharedStrings.xml", sharedStringsXML(pool)); err != nil {
-		return err
-	}
-	for i, s := range sheets {
-		path := fmt.Sprintf("xl/worksheets/sheet%d.xml", i+1)
-		if err := writeFile(path, worksheetXML(s, pool)); err != nil {
-			return err
-		}
-	}
-	return zw.Close()
+	return []xlsx.Sheet{buildOverviewSheet(snap), buildHoldingsSheet(snap), buildTransactionsSheet(snap)}
 }
 
-func buildOverviewSheet(snap ValuationSnapshot) xlsxSheet {
-	s := xlsxSheet{
-		name:   "资产总览",
-		widths: []float64{28, 22, 18, 34, 18, 18, 18, 20, 14, 24},
+func ExportXLSX(bundle ExportBundle, destPath string) error {
+	return xlsx.Save(portfolioSheets(bundle), destPath)
+}
+
+func WriteXLSX(bundle ExportBundle, w io.Writer) error {
+	return xlsx.Write(portfolioSheets(bundle), w)
+}
+
+func buildOverviewSheet(snap ValuationSnapshot) xlsx.Sheet {
+	s := xlsx.Sheet{
+		Name:   "资产总览",
+		Widths: []float64{28, 22, 18, 34, 18, 18, 18, 20, 14, 24},
 	}
-	add := func(cells ...xlsxCell) {
-		s.rows = append(s.rows, cells)
+	add := func(cells ...xlsx.Cell) {
+		s.Rows = append(s.Rows, cells)
 	}
 
-	add(textCell("Samuel 持仓资产总览", styleTitle))
+	add(xlsx.Text("Samuel 持仓资产总览", xlsx.StyleTitle))
 	add(
-		textCell("快照标识", styleHeader), textCell(snap.SnapshotID, styleText),
-		textCell("账本修订号", styleHeader), numCell(float64(snap.Revision), styleGeneral),
-		textCell("估值时点", styleHeader), textCell(snap.ValuedAt, styleText),
-		textCell("汇总币种", styleHeader), textCell(snap.BaseCurrency, styleText),
+		xlsx.Text("快照标识", xlsx.StyleHeader), xlsx.Text(snap.SnapshotID, xlsx.StyleText),
+		xlsx.Text("账本修订号", xlsx.StyleHeader), xlsx.Number(float64(snap.Revision), xlsx.StyleGeneral),
+		xlsx.Text("估值时点", xlsx.StyleHeader), xlsx.Text(snap.ValuedAt, xlsx.StyleText),
+		xlsx.Text("汇总币种", xlsx.StyleHeader), xlsx.Text(snap.BaseCurrency, xlsx.StyleText),
 	)
 
-	fxRateCell := emptyCell(styleFX)
+	fxRateCell := xlsx.Empty(xlsx.StyleFX)
 	fxNote := "未使用或待获取"
 	if snap.FX != nil && snap.FX.Rate > 0 {
-		fxRateCell = numCell(snap.FX.Rate, styleFX)
+		fxRateCell = xlsx.Number(snap.FX.Rate, xlsx.StyleFX)
 		fxNote = snap.FX.Source
 		if snap.FX.At != "" {
 			fxNote += " · 源时间 " + snap.FX.At
@@ -279,19 +61,19 @@ func buildOverviewSheet(snap ValuationSnapshot) xlsxSheet {
 		missingText = "无"
 	}
 	add(
-		textCell("USD/CNY 汇率", styleHeader), fxRateCell,
-		textCell("汇率来源与时间", styleHeader), textCell(fxNote, styleText),
-		textCell("估值状态", styleHeader), textCell(tagsText, styleText),
-		textCell("缺项说明", styleHeader), textCell(missingText, styleText),
+		xlsx.Text("USD/CNY 汇率", xlsx.StyleHeader), fxRateCell,
+		xlsx.Text("汇率来源与时间", xlsx.StyleHeader), xlsx.Text(fxNote, xlsx.StyleText),
+		xlsx.Text("估值状态", xlsx.StyleHeader), xlsx.Text(tagsText, xlsx.StyleText),
+		xlsx.Text("缺项说明", xlsx.StyleHeader), xlsx.Text(missingText, xlsx.StyleText),
 	)
 	add() // blank spacer
 
-	add(textCell("核心资产指标", styleTitle))
+	add(xlsx.Text("核心资产指标", xlsx.StyleTitle))
 	add(
-		textCell("指标名称", styleHeader),
-		textCell("金额 / 数值 (CNY)", styleHeader),
-		textCell("状态", styleHeader),
-		textCell("口径与缺项说明", styleHeader),
+		xlsx.Text("指标名称", xlsx.StyleHeader),
+		xlsx.Text("金额 / 数值 (CNY)", xlsx.StyleHeader),
+		xlsx.Text("状态", xlsx.StyleHeader),
+		xlsx.Text("口径与缺项说明", xlsx.StyleHeader),
 	)
 
 	sum := snap.Summary
@@ -300,10 +82,10 @@ func buildOverviewSheet(snap ValuationSnapshot) xlsxSheet {
 		netNote = "期初净投入未知，金额留空待补录"
 	}
 	add(
-		textCell("总投入资产（累计净投入）", styleText),
-		optNumCell(sum.NetInvestedCNY, styleAmount),
-		textCell(sum.NetInvestedStatus, styleText),
-		textCell(netNote, styleText),
+		xlsx.Text("总投入资产（累计净投入）", xlsx.StyleText),
+		xlsx.OptionalNumber(sum.NetInvestedCNY, xlsx.StyleAmount),
+		xlsx.Text(sum.NetInvestedStatus, xlsx.StyleText),
+		xlsx.Text(netNote, xlsx.StyleText),
 	)
 
 	totalStatus := "正常"
@@ -315,17 +97,17 @@ func buildOverviewSheet(snap ValuationSnapshot) xlsxSheet {
 		totalStatus = tagsText
 	}
 	add(
-		textCell("当前总资产（含现金）", styleText),
-		optNumCell(sum.TotalAssetsCNY, styleAmount),
-		textCell(totalStatus, styleText),
-		textCell(totalNote, styleText),
+		xlsx.Text("当前总资产（含现金）", xlsx.StyleText),
+		xlsx.OptionalNumber(sum.TotalAssetsCNY, xlsx.StyleAmount),
+		xlsx.Text(totalStatus, xlsx.StyleText),
+		xlsx.Text(totalNote, xlsx.StyleText),
 	)
 	if sum.TotalAssetsPending {
 		add(
-			textCell("已估值总资产部分（含现金）", styleText),
-			numCell(sum.ValuedTotalAssetsCNY, styleAmount),
-			textCell("部分估值", styleText),
-			textCell("仅汇总当前已有可用市值的部分", styleText),
+			xlsx.Text("已估值总资产部分（含现金）", xlsx.StyleText),
+			xlsx.Number(sum.ValuedTotalAssetsCNY, xlsx.StyleAmount),
+			xlsx.Text("部分估值", xlsx.StyleText),
+			xlsx.Text("仅汇总当前已有可用市值的部分", xlsx.StyleText),
 		)
 	}
 
@@ -334,10 +116,10 @@ func buildOverviewSheet(snap ValuationSnapshot) xlsxSheet {
 		cashStatus = "待估值"
 	}
 	add(
-		textCell("现金合计（折合 CNY）", styleText),
-		optNumCell(sum.CashTotalCNY, styleAmount),
-		textCell(cashStatus, styleText),
-		textCell("各账户人民币与外币现金折算合计", styleText),
+		xlsx.Text("现金合计（折合 CNY）", xlsx.StyleText),
+		xlsx.OptionalNumber(sum.CashTotalCNY, xlsx.StyleAmount),
+		xlsx.Text(cashStatus, xlsx.StyleText),
+		xlsx.Text("各账户人民币与外币现金折算合计", xlsx.StyleText),
 	)
 
 	posMVStatus := "正常"
@@ -347,10 +129,10 @@ func buildOverviewSheet(snap ValuationSnapshot) xlsxSheet {
 		posMVStatus = tagsText
 	}
 	add(
-		textCell("持仓市值合计（折合 CNY）", styleText),
-		optNumCell(sum.PositionsMVCNY, styleAmount),
-		textCell(posMVStatus, styleText),
-		textCell("不含现金", styleText),
+		xlsx.Text("持仓市值合计（折合 CNY）", xlsx.StyleText),
+		xlsx.OptionalNumber(sum.PositionsMVCNY, xlsx.StyleAmount),
+		xlsx.Text(posMVStatus, xlsx.StyleText),
+		xlsx.Text("不含现金", xlsx.StyleText),
 	)
 
 	costStatus := "正常"
@@ -363,16 +145,16 @@ func buildOverviewSheet(snap ValuationSnapshot) xlsxSheet {
 		costNote = "部分美元持仓缺少历史成本汇率"
 	}
 	add(
-		textCell("持仓成本合计（CNY）", styleText),
-		optNumCell(sum.PositionsCostCNY, styleAmount),
-		textCell(costStatus, styleText),
-		textCell(costNote, styleText),
+		xlsx.Text("持仓成本合计（CNY）", xlsx.StyleText),
+		xlsx.OptionalNumber(sum.PositionsCostCNY, xlsx.StyleAmount),
+		xlsx.Text(costStatus, xlsx.StyleText),
+		xlsx.Text(costNote, xlsx.StyleText),
 	)
 	add(
-		textCell("含现金对账合计（成本+现金 CNY）", styleText),
-		optNumCell(sum.ReconcileCostCashCNY, styleAmount),
-		textCell(costStatus, styleText),
-		textCell("持仓推算/剩余成本 + 现金余额，用于账户余额对账", styleText),
+		xlsx.Text("含现金对账合计（成本+现金 CNY）", xlsx.StyleText),
+		xlsx.OptionalNumber(sum.ReconcileCostCashCNY, xlsx.StyleAmount),
+		xlsx.Text(costStatus, xlsx.StyleText),
+		xlsx.Text("持仓推算/剩余成本 + 现金余额，用于账户余额对账", xlsx.StyleText),
 	)
 
 	pnlStatus := "正常"
@@ -380,16 +162,16 @@ func buildOverviewSheet(snap ValuationSnapshot) xlsxSheet {
 		pnlStatus = "待估值/待补录"
 	}
 	add(
-		textCell("当前持仓浮盈亏（CNY）", styleText),
-		optNumCell(sum.UnrealizedPnLCNY, styleAmountSign),
-		textCell(pnlStatus, styleText),
-		textCell("各标的人民币浮盈亏之和（含汇率变动）", styleText),
+		xlsx.Text("当前持仓浮盈亏（CNY）", xlsx.StyleText),
+		xlsx.OptionalNumber(sum.UnrealizedPnLCNY, xlsx.StyleAmountSign),
+		xlsx.Text(pnlStatus, xlsx.StyleText),
+		xlsx.Text("各标的人民币浮盈亏之和（含汇率变动）", xlsx.StyleText),
 	)
 	add(
-		textCell("持仓整体浮盈亏率", styleText),
-		optPctCell(sum.UnrealizedReturnPct, stylePctSign),
-		textCell(pnlStatus, styleText),
-		textCell("持仓浮盈亏 / 持仓总成本", styleText),
+		xlsx.Text("持仓整体浮盈亏率", xlsx.StyleText),
+		xlsx.OptionalPercent(sum.UnrealizedReturnPct, xlsx.StylePctSign),
+		xlsx.Text(pnlStatus, xlsx.StyleText),
+		xlsx.Text("持仓浮盈亏 / 持仓总成本", xlsx.StyleText),
 	)
 
 	closedStatus := "正常"
@@ -399,10 +181,10 @@ func buildOverviewSheet(snap ValuationSnapshot) xlsxSheet {
 		closedStatus = "待估值/待补录"
 	}
 	add(
-		textCell("清仓亏损（CNY）", styleText),
-		optNumCell(sum.ClosedLossCNY, styleAmount),
-		textCell(closedStatus, styleText),
-		textCell("总投入资产 − 当前总资产 − 当前持仓亏损（正数为亏损）", styleText),
+		xlsx.Text("清仓亏损（CNY）", xlsx.StyleText),
+		xlsx.OptionalNumber(sum.ClosedLossCNY, xlsx.StyleAmount),
+		xlsx.Text(closedStatus, xlsx.StyleText),
+		xlsx.Text("总投入资产 − 当前总资产 − 当前持仓亏损（正数为亏损）", xlsx.StyleText),
 	)
 	totalLossStatus := "正常"
 	if !sum.NetInvestedKnown {
@@ -411,38 +193,38 @@ func buildOverviewSheet(snap ValuationSnapshot) xlsxSheet {
 		totalLossStatus = "待估值"
 	}
 	add(
-		textCell("总亏损（CNY）", styleText),
-		optNumCell(sum.TotalLossCNY, styleAmount),
-		textCell(totalLossStatus, styleText),
-		textCell("总投入资产 − 当前总资产（正数为亏损）", styleText),
+		xlsx.Text("总亏损（CNY）", xlsx.StyleText),
+		xlsx.OptionalNumber(sum.TotalLossCNY, xlsx.StyleAmount),
+		xlsx.Text(totalLossStatus, xlsx.StyleText),
+		xlsx.Text("总投入资产 − 当前总资产（正数为亏损）", xlsx.StyleText),
 	)
 
 	add()
-	add(textCell("分账户与分币种汇总", styleTitle))
+	add(xlsx.Text("分账户与分币种汇总", xlsx.StyleTitle))
 	add(
-		textCell("账户", styleHeader),
-		textCell("人民币现金 (CNY)", styleHeader),
-		textCell("美元现金 (USD)", styleHeader),
-		textCell("现金折合 (CNY)", styleHeader),
-		textCell("持仓市值 (CNY)", styleHeader),
-		textCell("持仓成本 (CNY)", styleHeader),
-		textCell("持仓浮盈亏 (CNY)", styleHeader),
-		textCell("账户总资产含现金 (CNY)", styleHeader),
-		textCell("占总资产", styleHeader),
-		textCell("状态", styleHeader),
+		xlsx.Text("账户", xlsx.StyleHeader),
+		xlsx.Text("人民币现金 (CNY)", xlsx.StyleHeader),
+		xlsx.Text("美元现金 (USD)", xlsx.StyleHeader),
+		xlsx.Text("现金折合 (CNY)", xlsx.StyleHeader),
+		xlsx.Text("持仓市值 (CNY)", xlsx.StyleHeader),
+		xlsx.Text("持仓成本 (CNY)", xlsx.StyleHeader),
+		xlsx.Text("持仓浮盈亏 (CNY)", xlsx.StyleHeader),
+		xlsx.Text("账户总资产含现金 (CNY)", xlsx.StyleHeader),
+		xlsx.Text("占总资产", xlsx.StyleHeader),
+		xlsx.Text("状态", xlsx.StyleHeader),
 	)
 	for _, a := range snap.Accounts {
 		add(
-			textCell(a.Account, styleText),
-			numCell(a.CashCNY, styleAmount),
-			numCell(a.CashUSD, styleAmount),
-			optNumCell(a.CashTotalCNY, styleAmount),
-			optNumCell(a.PositionsMVCNY, styleAmount),
-			optNumCell(a.PositionsCostCNY, styleAmount),
-			optNumCell(a.UnrealizedPnLCNY, styleAmountSign),
-			optNumCell(a.TotalAssetsCNY, styleAmount),
-			optPctCell(a.WeightPct, stylePercent),
-			textCell(a.Status, styleText),
+			xlsx.Text(a.Account, xlsx.StyleText),
+			xlsx.Number(a.CashCNY, xlsx.StyleAmount),
+			xlsx.Number(a.CashUSD, xlsx.StyleAmount),
+			xlsx.OptionalNumber(a.CashTotalCNY, xlsx.StyleAmount),
+			xlsx.OptionalNumber(a.PositionsMVCNY, xlsx.StyleAmount),
+			xlsx.OptionalNumber(a.PositionsCostCNY, xlsx.StyleAmount),
+			xlsx.OptionalNumber(a.UnrealizedPnLCNY, xlsx.StyleAmountSign),
+			xlsx.OptionalNumber(a.TotalAssetsCNY, xlsx.StyleAmount),
+			xlsx.OptionalPercent(a.WeightPct, xlsx.StylePercent),
+			xlsx.Text(a.Status, xlsx.StyleText),
 		)
 	}
 	var sumCNY, sumUSD float64
@@ -456,69 +238,69 @@ func buildOverviewSheet(snap ValuationSnapshot) xlsxSheet {
 		totalWeight = &w
 	}
 	add(
-		textCell("合计", styleTotalText),
-		numCell(sumCNY, styleTotalAmt),
-		numCell(sumUSD, styleTotalAmt),
-		optNumCell(sum.CashTotalCNY, styleTotalAmt),
-		optNumCell(sum.PositionsMVCNY, styleTotalAmt),
-		optNumCell(sum.PositionsCostCNY, styleTotalAmt),
-		optNumCell(sum.UnrealizedPnLCNY, styleTotalSign),
-		optNumCell(sum.TotalAssetsCNY, styleTotalAmt),
-		optPctCell(totalWeight, styleTotalPct),
-		textCell(totalStatus, styleTotalText),
+		xlsx.Text("合计", xlsx.StyleTotalText),
+		xlsx.Number(sumCNY, xlsx.StyleTotalAmt),
+		xlsx.Number(sumUSD, xlsx.StyleTotalAmt),
+		xlsx.OptionalNumber(sum.CashTotalCNY, xlsx.StyleTotalAmt),
+		xlsx.OptionalNumber(sum.PositionsMVCNY, xlsx.StyleTotalAmt),
+		xlsx.OptionalNumber(sum.PositionsCostCNY, xlsx.StyleTotalAmt),
+		xlsx.OptionalNumber(sum.UnrealizedPnLCNY, xlsx.StyleTotalSign),
+		xlsx.OptionalNumber(sum.TotalAssetsCNY, xlsx.StyleTotalAmt),
+		xlsx.OptionalPercent(totalWeight, xlsx.StyleTotalPct),
+		xlsx.Text(totalStatus, xlsx.StyleTotalText),
 	)
 	return s
 }
 
-func buildHoldingsSheet(snap ValuationSnapshot) xlsxSheet {
-	s := xlsxSheet{
-		name:   "持仓明细",
-		widths: []float64{12, 10, 18, 10, 12, 8, 12, 12, 12, 22, 16, 16, 16, 18, 18, 16, 16, 12, 16, 16, 12, 24, 20, 24, 24, 18, 28},
+func buildHoldingsSheet(snap ValuationSnapshot) xlsx.Sheet {
+	s := xlsx.Sheet{
+		Name:   "持仓明细",
+		Widths: []float64{12, 10, 18, 10, 12, 8, 12, 12, 12, 22, 16, 16, 16, 18, 18, 16, 16, 12, 16, 16, 12, 24, 20, 24, 24, 18, 28},
 	}
-	add := func(cells ...xlsxCell) {
-		s.rows = append(s.rows, cells)
+	add := func(cells ...xlsx.Cell) {
+		s.Rows = append(s.Rows, cells)
 	}
 
 	add(
-		textCell("快照标识", styleHeader), textCell(snap.SnapshotID, styleText),
-		textCell("账本修订号", styleHeader), numCell(float64(snap.Revision), styleGeneral),
-		textCell("估值时点", styleHeader), textCell(snap.ValuedAt, styleText),
-		textCell("汇总币种", styleHeader), textCell(snap.BaseCurrency, styleText),
+		xlsx.Text("快照标识", xlsx.StyleHeader), xlsx.Text(snap.SnapshotID, xlsx.StyleText),
+		xlsx.Text("账本修订号", xlsx.StyleHeader), xlsx.Number(float64(snap.Revision), xlsx.StyleGeneral),
+		xlsx.Text("估值时点", xlsx.StyleHeader), xlsx.Text(snap.ValuedAt, xlsx.StyleText),
+		xlsx.Text("汇总币种", xlsx.StyleHeader), xlsx.Text(snap.BaseCurrency, xlsx.StyleText),
 	)
 	add(
-		textCell("账户", styleHeader),
-		textCell("行类型", styleHeader),
-		textCell("标的名称", styleHeader),
-		textCell("市场", styleHeader),
-		textCell("代码", styleHeader),
-		textCell("原币", styleHeader),
-		textCell("数量", styleHeader),
-		textCell("最新价（原币）", styleHeader),
-		textCell("行情涨跌幅", styleHeader),
-		textCell("行情时段", styleHeader),
-		textCell("剩余成本（原币）", styleHeader),
-		textCell("剩余成本（CNY）", styleHeader),
-		textCell("成本来源", styleHeader),
-		textCell("建账后累计买入额（原币）", styleHeader),
-		textCell("建账后累计买入额（CNY）", styleHeader),
-		textCell("持仓市值（原币）", styleHeader),
-		textCell("持仓市值（CNY）", styleHeader),
-		textCell("占总资产", styleHeader),
-		textCell("当前浮盈亏（原币）", styleHeader),
-		textCell("当前浮盈亏（CNY）", styleHeader),
-		textCell("持仓浮盈亏率", styleHeader),
-		textCell("估值方式", styleHeader),
-		textCell("报价来源", styleHeader),
-		textCell("源报价时间", styleHeader),
-		textCell("估值时间", styleHeader),
-		textCell("状态", styleHeader),
-		textCell("缺数/备注", styleHeader),
+		xlsx.Text("账户", xlsx.StyleHeader),
+		xlsx.Text("行类型", xlsx.StyleHeader),
+		xlsx.Text("标的名称", xlsx.StyleHeader),
+		xlsx.Text("市场", xlsx.StyleHeader),
+		xlsx.Text("代码", xlsx.StyleHeader),
+		xlsx.Text("原币", xlsx.StyleHeader),
+		xlsx.Text("数量", xlsx.StyleHeader),
+		xlsx.Text("最新价（原币）", xlsx.StyleHeader),
+		xlsx.Text("行情涨跌幅", xlsx.StyleHeader),
+		xlsx.Text("行情时段", xlsx.StyleHeader),
+		xlsx.Text("剩余成本（原币）", xlsx.StyleHeader),
+		xlsx.Text("剩余成本（CNY）", xlsx.StyleHeader),
+		xlsx.Text("成本来源", xlsx.StyleHeader),
+		xlsx.Text("建账后累计买入额（原币）", xlsx.StyleHeader),
+		xlsx.Text("建账后累计买入额（CNY）", xlsx.StyleHeader),
+		xlsx.Text("持仓市值（原币）", xlsx.StyleHeader),
+		xlsx.Text("持仓市值（CNY）", xlsx.StyleHeader),
+		xlsx.Text("占总资产", xlsx.StyleHeader),
+		xlsx.Text("当前浮盈亏（原币）", xlsx.StyleHeader),
+		xlsx.Text("当前浮盈亏（CNY）", xlsx.StyleHeader),
+		xlsx.Text("持仓浮盈亏率", xlsx.StyleHeader),
+		xlsx.Text("估值方式", xlsx.StyleHeader),
+		xlsx.Text("报价来源", xlsx.StyleHeader),
+		xlsx.Text("源报价时间", xlsx.StyleHeader),
+		xlsx.Text("估值时间", xlsx.StyleHeader),
+		xlsx.Text("状态", xlsx.StyleHeader),
+		xlsx.Text("缺数/备注", xlsx.StyleHeader),
 	)
 
 	for _, p := range snap.Positions {
-		priceStyle := stylePrice2
+		priceStyle := xlsx.StylePrice2
 		if p.Decimals == 3 {
-			priceStyle = stylePrice3
+			priceStyle = xlsx.StylePrice3
 		}
 		status := quoteStatusLabel(p.QuoteStatus, p.QuoteSession)
 		if p.ValuationMode == ModeSnapshot || p.ValuationMode == ModeManual {
@@ -529,65 +311,65 @@ func buildHoldingsSheet(snap ValuationSnapshot) xlsxSheet {
 			status = "待估值"
 		}
 		add(
-			textCell(p.Account, styleText),
-			textCell("持仓", styleText),
-			textCell(p.Name, styleText),
-			textCell(p.Market, styleText),
-			textCell(p.Code, styleText), // text cell preserves leading zeros (e.g. "000001") and empty stays blank
-			textCell(p.Currency, styleText),
-			optNumCell(p.Shares, styleShares),
-			optNumCell(p.LatestPrice, priceStyle),
-			optPctCell(p.QuoteChangePct, stylePctSign),
-			textCell(p.QuoteSession, styleText),
-			optNumCell(p.CostOrig, styleAmount),
-			optNumCell(p.CostCNY, styleAmount),
-			textCell(p.CostSourceLabel, styleText),
-			optNumCell(p.BuyCumOrig, styleAmount),
-			optNumCell(p.BuyCumCNY, styleAmount),
-			optNumCell(p.MarketValueOrig, styleAmount),
-			optNumCell(p.MarketValueCNY, styleAmount),
-			optPctCell(p.WeightPct, stylePercent),
-			optNumCell(p.UnrealizedOrig, styleAmountSign),
-			optNumCell(p.UnrealizedCNY, styleAmountSign),
-			optPctCell(p.UnrealizedPct, stylePctSign),
-			textCell(p.ValuationLabel, styleText),
-			textCell(p.QuoteSource, styleText),
-			textCell(p.QuoteTime, styleText),
-			textCell(p.ValuedAt, styleText),
-			textCell(status, styleText),
-			textCell(p.MissingReason, styleText),
+			xlsx.Text(p.Account, xlsx.StyleText),
+			xlsx.Text("持仓", xlsx.StyleText),
+			xlsx.Text(p.Name, xlsx.StyleText),
+			xlsx.Text(p.Market, xlsx.StyleText),
+			xlsx.Text(p.Code, xlsx.StyleText), // text cell preserves leading zeros (e.g. "000001") and empty stays blank
+			xlsx.Text(p.Currency, xlsx.StyleText),
+			xlsx.OptionalNumber(p.Shares, xlsx.StyleShares),
+			xlsx.OptionalNumber(p.LatestPrice, priceStyle),
+			xlsx.OptionalPercent(p.QuoteChangePct, xlsx.StylePctSign),
+			xlsx.Text(p.QuoteSession, xlsx.StyleText),
+			xlsx.OptionalNumber(p.CostOrig, xlsx.StyleAmount),
+			xlsx.OptionalNumber(p.CostCNY, xlsx.StyleAmount),
+			xlsx.Text(p.CostSourceLabel, xlsx.StyleText),
+			xlsx.OptionalNumber(p.BuyCumOrig, xlsx.StyleAmount),
+			xlsx.OptionalNumber(p.BuyCumCNY, xlsx.StyleAmount),
+			xlsx.OptionalNumber(p.MarketValueOrig, xlsx.StyleAmount),
+			xlsx.OptionalNumber(p.MarketValueCNY, xlsx.StyleAmount),
+			xlsx.OptionalPercent(p.WeightPct, xlsx.StylePercent),
+			xlsx.OptionalNumber(p.UnrealizedOrig, xlsx.StyleAmountSign),
+			xlsx.OptionalNumber(p.UnrealizedCNY, xlsx.StyleAmountSign),
+			xlsx.OptionalPercent(p.UnrealizedPct, xlsx.StylePctSign),
+			xlsx.Text(p.ValuationLabel, xlsx.StyleText),
+			xlsx.Text(p.QuoteSource, xlsx.StyleText),
+			xlsx.Text(p.QuoteTime, xlsx.StyleText),
+			xlsx.Text(p.ValuedAt, xlsx.StyleText),
+			xlsx.Text(status, xlsx.StyleText),
+			xlsx.Text(p.MissingReason, xlsx.StyleText),
 		)
 	}
 
 	for _, c := range snap.CashRows {
 		add(
-			textCell(c.Account, styleText),
-			textCell("现金", styleText),
-			textCell(c.Name, styleText),
-			textCell(MarketCash, styleText),
-			emptyCell(styleText), // no ticker code
-			textCell(c.Currency, styleText),
-			emptyCell(styleShares),
-			emptyCell(stylePrice2),
-			emptyCell(stylePctSign),
-			emptyCell(styleText),
-			emptyCell(styleAmount),
-			emptyCell(styleAmount),
-			emptyCell(styleText),
-			emptyCell(styleAmount),
-			emptyCell(styleAmount),
-			numCell(c.BalanceOrig, styleAmount),
-			optNumCell(c.BalanceCNY, styleAmount),
-			optPctCell(c.WeightPct, stylePercent),
-			emptyCell(styleAmountSign),
-			emptyCell(styleAmountSign),
-			emptyCell(stylePctSign),
-			textCell("账户现金余额", styleText),
-			emptyCell(styleText),
-			emptyCell(styleText),
-			textCell(snap.ValuedAt, styleText),
-			textCell(c.Status, styleText),
-			textCell(c.MissingReason, styleText),
+			xlsx.Text(c.Account, xlsx.StyleText),
+			xlsx.Text("现金", xlsx.StyleText),
+			xlsx.Text(c.Name, xlsx.StyleText),
+			xlsx.Text(MarketCash, xlsx.StyleText),
+			xlsx.Empty(xlsx.StyleText), // no ticker code
+			xlsx.Text(c.Currency, xlsx.StyleText),
+			xlsx.Empty(xlsx.StyleShares),
+			xlsx.Empty(xlsx.StylePrice2),
+			xlsx.Empty(xlsx.StylePctSign),
+			xlsx.Empty(xlsx.StyleText),
+			xlsx.Empty(xlsx.StyleAmount),
+			xlsx.Empty(xlsx.StyleAmount),
+			xlsx.Empty(xlsx.StyleText),
+			xlsx.Empty(xlsx.StyleAmount),
+			xlsx.Empty(xlsx.StyleAmount),
+			xlsx.Number(c.BalanceOrig, xlsx.StyleAmount),
+			xlsx.OptionalNumber(c.BalanceCNY, xlsx.StyleAmount),
+			xlsx.OptionalPercent(c.WeightPct, xlsx.StylePercent),
+			xlsx.Empty(xlsx.StyleAmountSign),
+			xlsx.Empty(xlsx.StyleAmountSign),
+			xlsx.Empty(xlsx.StylePctSign),
+			xlsx.Text("账户现金余额", xlsx.StyleText),
+			xlsx.Empty(xlsx.StyleText),
+			xlsx.Empty(xlsx.StyleText),
+			xlsx.Text(snap.ValuedAt, xlsx.StyleText),
+			xlsx.Text(c.Status, xlsx.StyleText),
+			xlsx.Text(c.MissingReason, xlsx.StyleText),
 		)
 	}
 
@@ -604,284 +386,133 @@ func buildHoldingsSheet(snap ValuationSnapshot) xlsxSheet {
 		posWeight = &w
 	}
 	add(
-		textCell("小计", styleTotalText),
-		textCell("持仓小计", styleTotalText),
-		textCell("全部持仓（不含现金）", styleTotalText),
-		emptyCell(styleTotalText),
-		emptyCell(styleTotalText),
-		textCell("CNY", styleTotalText),
-		emptyCell(styleTotalAmt),
-		emptyCell(styleTotalAmt),
-		emptyCell(styleTotalAmt),
-		emptyCell(styleTotalText),
-		emptyCell(styleTotalAmt),
-		optNumCell(sum.PositionsCostCNY, styleTotalAmt),
-		emptyCell(styleTotalText),
-		emptyCell(styleTotalAmt),
-		emptyCell(styleTotalAmt),
-		emptyCell(styleTotalAmt),
-		optNumCell(sum.PositionsMVCNY, styleTotalAmt),
-		optPctCell(posWeight, styleTotalPct),
-		emptyCell(styleTotalSign),
-		optNumCell(sum.UnrealizedPnLCNY, styleTotalSign),
-		optPctCell(sum.UnrealizedReturnPct, styleTotalPct),
-		emptyCell(styleTotalText),
-		emptyCell(styleTotalText),
-		emptyCell(styleTotalText),
-		textCell(snap.ValuedAt, styleTotalText),
-		emptyCell(styleTotalText),
-		emptyCell(styleTotalText),
+		xlsx.Text("小计", xlsx.StyleTotalText),
+		xlsx.Text("持仓小计", xlsx.StyleTotalText),
+		xlsx.Text("全部持仓（不含现金）", xlsx.StyleTotalText),
+		xlsx.Empty(xlsx.StyleTotalText),
+		xlsx.Empty(xlsx.StyleTotalText),
+		xlsx.Text("CNY", xlsx.StyleTotalText),
+		xlsx.Empty(xlsx.StyleTotalAmt),
+		xlsx.Empty(xlsx.StyleTotalAmt),
+		xlsx.Empty(xlsx.StyleTotalAmt),
+		xlsx.Empty(xlsx.StyleTotalText),
+		xlsx.Empty(xlsx.StyleTotalAmt),
+		xlsx.OptionalNumber(sum.PositionsCostCNY, xlsx.StyleTotalAmt),
+		xlsx.Empty(xlsx.StyleTotalText),
+		xlsx.Empty(xlsx.StyleTotalAmt),
+		xlsx.Empty(xlsx.StyleTotalAmt),
+		xlsx.Empty(xlsx.StyleTotalAmt),
+		xlsx.OptionalNumber(sum.PositionsMVCNY, xlsx.StyleTotalAmt),
+		xlsx.OptionalPercent(posWeight, xlsx.StyleTotalPct),
+		xlsx.Empty(xlsx.StyleTotalSign),
+		xlsx.OptionalNumber(sum.UnrealizedPnLCNY, xlsx.StyleTotalSign),
+		xlsx.OptionalPercent(sum.UnrealizedReturnPct, xlsx.StyleTotalPct),
+		xlsx.Empty(xlsx.StyleTotalText),
+		xlsx.Empty(xlsx.StyleTotalText),
+		xlsx.Empty(xlsx.StyleTotalText),
+		xlsx.Text(snap.ValuedAt, xlsx.StyleTotalText),
+		xlsx.Empty(xlsx.StyleTotalText),
+		xlsx.Empty(xlsx.StyleTotalText),
 	)
 	add(
-		textCell("合计", styleTotalText),
-		textCell("总计", styleTotalText),
-		textCell("当前总资产（含现金）", styleTotalText),
-		emptyCell(styleTotalText),
-		emptyCell(styleTotalText),
-		textCell("CNY", styleTotalText),
-		emptyCell(styleTotalAmt),
-		emptyCell(styleTotalAmt),
-		emptyCell(styleTotalAmt),
-		emptyCell(styleTotalText),
-		emptyCell(styleTotalAmt),
-		optNumCell(sum.ReconcileCostCashCNY, styleTotalAmt),
-		textCell("含现金成本对账", styleTotalText),
-		emptyCell(styleTotalAmt),
-		emptyCell(styleTotalAmt),
-		emptyCell(styleTotalAmt),
-		optNumCell(sum.TotalAssetsCNY, styleTotalAmt),
-		optPctCell(totalWeight, styleTotalPct),
-		emptyCell(styleTotalSign),
-		optNumCell(sum.UnrealizedPnLCNY, styleTotalSign),
-		optPctCell(sum.UnrealizedReturnPct, styleTotalPct),
-		emptyCell(styleTotalText),
-		emptyCell(styleTotalText),
-		emptyCell(styleTotalText),
-		textCell(snap.ValuedAt, styleTotalText),
-		emptyCell(styleTotalText),
-		emptyCell(styleTotalText),
+		xlsx.Text("合计", xlsx.StyleTotalText),
+		xlsx.Text("总计", xlsx.StyleTotalText),
+		xlsx.Text("当前总资产（含现金）", xlsx.StyleTotalText),
+		xlsx.Empty(xlsx.StyleTotalText),
+		xlsx.Empty(xlsx.StyleTotalText),
+		xlsx.Text("CNY", xlsx.StyleTotalText),
+		xlsx.Empty(xlsx.StyleTotalAmt),
+		xlsx.Empty(xlsx.StyleTotalAmt),
+		xlsx.Empty(xlsx.StyleTotalAmt),
+		xlsx.Empty(xlsx.StyleTotalText),
+		xlsx.Empty(xlsx.StyleTotalAmt),
+		xlsx.OptionalNumber(sum.ReconcileCostCashCNY, xlsx.StyleTotalAmt),
+		xlsx.Text("含现金成本对账", xlsx.StyleTotalText),
+		xlsx.Empty(xlsx.StyleTotalAmt),
+		xlsx.Empty(xlsx.StyleTotalAmt),
+		xlsx.Empty(xlsx.StyleTotalAmt),
+		xlsx.OptionalNumber(sum.TotalAssetsCNY, xlsx.StyleTotalAmt),
+		xlsx.OptionalPercent(totalWeight, xlsx.StyleTotalPct),
+		xlsx.Empty(xlsx.StyleTotalSign),
+		xlsx.OptionalNumber(sum.UnrealizedPnLCNY, xlsx.StyleTotalSign),
+		xlsx.OptionalPercent(sum.UnrealizedReturnPct, xlsx.StyleTotalPct),
+		xlsx.Empty(xlsx.StyleTotalText),
+		xlsx.Empty(xlsx.StyleTotalText),
+		xlsx.Empty(xlsx.StyleTotalText),
+		xlsx.Text(snap.ValuedAt, xlsx.StyleTotalText),
+		xlsx.Empty(xlsx.StyleTotalText),
+		xlsx.Empty(xlsx.StyleTotalText),
 	)
 	return s
 }
 
-func buildTransactionsSheet(snap ValuationSnapshot) xlsxSheet {
-	s := xlsxSheet{
-		name:   "交易流水",
-		widths: []float64{24, 8, 12, 14, 24, 24, 10, 18, 12, 12, 12, 12, 8, 16, 18, 16, 16, 16, 16, 14, 34},
+func buildTransactionsSheet(snap ValuationSnapshot) xlsx.Sheet {
+	s := xlsx.Sheet{
+		Name:   "交易流水",
+		Widths: []float64{24, 8, 12, 14, 24, 24, 10, 18, 12, 12, 12, 12, 8, 16, 18, 16, 16, 16, 16, 14, 34},
 	}
-	add := func(cells ...xlsxCell) {
-		s.rows = append(s.rows, cells)
+	add := func(cells ...xlsx.Cell) {
+		s.Rows = append(s.Rows, cells)
 	}
 
 	add(
-		textCell("快照标识", styleHeader), textCell(snap.SnapshotID, styleText),
-		textCell("账本修订号", styleHeader), numCell(float64(snap.Revision), styleGeneral),
-		textCell("导出时点", styleHeader), textCell(snap.ValuedAt, styleText),
+		xlsx.Text("快照标识", xlsx.StyleHeader), xlsx.Text(snap.SnapshotID, xlsx.StyleText),
+		xlsx.Text("账本修订号", xlsx.StyleHeader), xlsx.Number(float64(snap.Revision), xlsx.StyleGeneral),
+		xlsx.Text("导出时点", xlsx.StyleHeader), xlsx.Text(snap.ValuedAt, xlsx.StyleText),
 	)
 	add(
-		textCell("记录 ID", styleHeader),
-		textCell("序号", styleHeader),
-		textCell("账户", styleHeader),
-		textCell("类型", styleHeader),
-		textCell("实际已知时间", styleHeader),
-		textCell("录入时间", styleHeader),
-		textCell("市场", styleHeader),
-		textCell("标的名称", styleHeader),
-		textCell("代码", styleHeader),
-		textCell("数量", styleHeader),
-		textCell("成交单价", styleHeader),
-		textCell("费用", styleHeader),
-		textCell("币种", styleHeader),
-		textCell("历史汇率 (1 USD = X CNY)", styleHeader),
-		textCell("汇率来源", styleHeader),
-		textCell("现金变动（原币）", styleHeader),
-		textCell("现金变动（CNY）", styleHeader),
-		textCell("已实现盈亏（原币）", styleHeader),
-		textCell("已实现盈亏（CNY）", styleHeader),
-		textCell("状态", styleHeader),
-		textCell("备注", styleHeader),
+		xlsx.Text("记录 ID", xlsx.StyleHeader),
+		xlsx.Text("序号", xlsx.StyleHeader),
+		xlsx.Text("账户", xlsx.StyleHeader),
+		xlsx.Text("类型", xlsx.StyleHeader),
+		xlsx.Text("实际已知时间", xlsx.StyleHeader),
+		xlsx.Text("录入时间", xlsx.StyleHeader),
+		xlsx.Text("市场", xlsx.StyleHeader),
+		xlsx.Text("标的名称", xlsx.StyleHeader),
+		xlsx.Text("代码", xlsx.StyleHeader),
+		xlsx.Text("数量", xlsx.StyleHeader),
+		xlsx.Text("成交单价", xlsx.StyleHeader),
+		xlsx.Text("费用", xlsx.StyleHeader),
+		xlsx.Text("币种", xlsx.StyleHeader),
+		xlsx.Text("历史汇率 (1 USD = X CNY)", xlsx.StyleHeader),
+		xlsx.Text("汇率来源", xlsx.StyleHeader),
+		xlsx.Text("现金变动（原币）", xlsx.StyleHeader),
+		xlsx.Text("现金变动（CNY）", xlsx.StyleHeader),
+		xlsx.Text("已实现盈亏（原币）", xlsx.StyleHeader),
+		xlsx.Text("已实现盈亏（CNY）", xlsx.StyleHeader),
+		xlsx.Text("状态", xlsx.StyleHeader),
+		xlsx.Text("备注", xlsx.StyleHeader),
 	)
 	for _, tx := range snap.Transactions {
-		priceStyle := stylePrice2
+		priceStyle := xlsx.StylePrice2
 		if tx.Symbol != "" && (strings.HasSuffix(tx.Symbol, ".SZ") || strings.HasSuffix(tx.Symbol, ".SS")) {
 			if len(tx.Code) == 6 && (tx.Code[0] == '1' || tx.Code[0] == '5') {
-				priceStyle = stylePrice3
+				priceStyle = xlsx.StylePrice3
 			}
 		}
 		add(
-			textCell(tx.ID, styleText),
-			numCell(float64(tx.Seq), styleGeneral),
-			textCell(tx.Account, styleText),
-			textCell(tx.TypeLabel, styleText),
-			textCell(tx.OccurredAt, styleText),
-			textCell(tx.RecordedAt, styleText),
-			textCell(tx.Market, styleText),
-			textCell(tx.Name, styleText),
-			textCell(tx.Code, styleText), // text cell preserves leading zeros!
-			optNumCell(tx.Quantity, styleShares),
-			optNumCell(tx.Price, priceStyle),
-			optNumCell(tx.Fee, styleAmount),
-			textCell(tx.Currency, styleText),
-			optNumCell(tx.FXRate, styleFX),
-			textCell(tx.FXSource, styleText),
-			optNumCell(tx.CashDeltaOrig, styleAmountSign),
-			optNumCell(tx.CashDeltaCNY, styleAmountSign),
-			optNumCell(tx.RealizedPnLOrig, styleAmountSign),
-			optNumCell(tx.RealizedPnLCNY, styleAmountSign),
-			textCell(tx.Status, styleText),
-			textCell(tx.Note, styleText),
+			xlsx.Text(tx.ID, xlsx.StyleText),
+			xlsx.Number(float64(tx.Seq), xlsx.StyleGeneral),
+			xlsx.Text(tx.Account, xlsx.StyleText),
+			xlsx.Text(tx.TypeLabel, xlsx.StyleText),
+			xlsx.Text(tx.OccurredAt, xlsx.StyleText),
+			xlsx.Text(tx.RecordedAt, xlsx.StyleText),
+			xlsx.Text(tx.Market, xlsx.StyleText),
+			xlsx.Text(tx.Name, xlsx.StyleText),
+			xlsx.Text(tx.Code, xlsx.StyleText), // text cell preserves leading zeros!
+			xlsx.OptionalNumber(tx.Quantity, xlsx.StyleShares),
+			xlsx.OptionalNumber(tx.Price, priceStyle),
+			xlsx.OptionalNumber(tx.Fee, xlsx.StyleAmount),
+			xlsx.Text(tx.Currency, xlsx.StyleText),
+			xlsx.OptionalNumber(tx.FXRate, xlsx.StyleFX),
+			xlsx.Text(tx.FXSource, xlsx.StyleText),
+			xlsx.OptionalNumber(tx.CashDeltaOrig, xlsx.StyleAmountSign),
+			xlsx.OptionalNumber(tx.CashDeltaCNY, xlsx.StyleAmountSign),
+			xlsx.OptionalNumber(tx.RealizedPnLOrig, xlsx.StyleAmountSign),
+			xlsx.OptionalNumber(tx.RealizedPnLCNY, xlsx.StyleAmountSign),
+			xlsx.Text(tx.Status, xlsx.StyleText),
+			xlsx.Text(tx.Note, xlsx.StyleText),
 		)
 	}
 	return s
-}
-
-func contentTypesXML(sheetCount int) []byte {
-	var b strings.Builder
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
-	b.WriteString(`<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">`)
-	b.WriteString(`<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>`)
-	b.WriteString(`<Default Extension="xml" ContentType="application/xml"/>`)
-	b.WriteString(`<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>`)
-	b.WriteString(`<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>`)
-	b.WriteString(`<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>`)
-	for i := 1; i <= sheetCount; i++ {
-		fmt.Fprintf(&b, `<Override PartName="/xl/worksheets/sheet%d.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`, i)
-	}
-	b.WriteString(`</Types>`)
-	return []byte(b.String())
-}
-
-func rootRelsXML() []byte {
-	return []byte(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
-		`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
-		`<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>` +
-		`</Relationships>`)
-}
-
-func workbookXML(sheets []xlsxSheet) []byte {
-	var b strings.Builder
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
-	b.WriteString(`<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">`)
-	b.WriteString(`<sheets>`)
-	for i, s := range sheets {
-		fmt.Fprintf(&b, `<sheet name="%s" sheetId="%d" r:id="rId%d"/>`, xmlEscape(s.name), i+1, i+1)
-	}
-	b.WriteString(`</sheets></workbook>`)
-	return []byte(b.String())
-}
-
-func workbookRelsXML(sheetCount int) []byte {
-	var b strings.Builder
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
-	b.WriteString(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">`)
-	for i := 1; i <= sheetCount; i++ {
-		fmt.Fprintf(&b, `<Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet%d.xml"/>`, i, i)
-	}
-	fmt.Fprintf(&b, `<Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>`, sheetCount+1)
-	fmt.Fprintf(&b, `<Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>`, sheetCount+2)
-	b.WriteString(`</Relationships>`)
-	return []byte(b.String())
-}
-
-func stylesXML() []byte {
-	return []byte(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
-		`<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
-		`<numFmts count="8">` +
-		`<numFmt numFmtId="164" formatCode="#,##0.00"/>` +
-		`<numFmt numFmtId="165" formatCode="+#,##0.00;-#,##0.00;0.00"/>` +
-		`<numFmt numFmtId="166" formatCode="#,##0.000"/>` +
-		`<numFmt numFmtId="167" formatCode="#,##0.####"/>` +
-		`<numFmt numFmtId="168" formatCode="0.00%"/>` +
-		`<numFmt numFmtId="169" formatCode="+0.00%;-0.00%;0.00%"/>` +
-		`<numFmt numFmtId="170" formatCode="0.0000"/>` +
-		`<numFmt numFmtId="171" formatCode="0"/>` +
-		`</numFmts>` +
-		`<fonts count="3">` +
-		`<font><sz val="11"/><name val="PingFang SC"/></font>` +
-		`<font><b/><sz val="11"/><name val="PingFang SC"/></font>` +
-		`<font><b/><sz val="13"/><name val="PingFang SC"/></font>` +
-		`</fonts>` +
-		`<fills count="3">` +
-		`<fill><patternFill patternType="none"/></fill>` +
-		`<fill><patternFill patternType="gray125"/></fill>` +
-		`<fill><patternFill patternType="solid"><fgColor rgb="FFEAF2F1"/></patternFill></fill>` +
-		`</fills>` +
-		`<borders count="3">` +
-		`<border><left/><right/><top/><bottom/><diagonal/></border>` +
-		`<border><left/><right/><top/><bottom style="thin"><color rgb="FFB8C9C7"/></bottom><diagonal/></border>` +
-		`<border><left/><right/><top style="thin"><color rgb="FF7D9492"/></top><bottom/><diagonal/></border>` +
-		`</borders>` +
-		`<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
-		`<cellXfs count="16">` +
-		`<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` + // 0: General
-		`<xf numFmtId="49" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyNumberFormat="1"/>` + // 1: Header
-		`<xf numFmtId="49" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyNumberFormat="1"/>` + // 2: Title
-		`<xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` + // 3: Text (@)
-		`<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` + // 4: Amount
-		`<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` + // 5: Signed Amount
-		`<xf numFmtId="166" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` + // 6: Price3
-		`<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` + // 7: Price2
-		`<xf numFmtId="167" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` + // 8: Shares
-		`<xf numFmtId="168" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` + // 9: Percent
-		`<xf numFmtId="169" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` + // 10: Signed Percent
-		`<xf numFmtId="170" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` + // 11: FX 4dp
-		`<xf numFmtId="164" fontId="1" fillId="0" borderId="2" xfId="0" applyFont="1" applyBorder="1" applyNumberFormat="1"/>` + // 12: Total Amount
-		`<xf numFmtId="165" fontId="1" fillId="0" borderId="2" xfId="0" applyFont="1" applyBorder="1" applyNumberFormat="1"/>` + // 13: Total Signed Amount
-		`<xf numFmtId="168" fontId="1" fillId="0" borderId="2" xfId="0" applyFont="1" applyBorder="1" applyNumberFormat="1"/>` + // 14: Total Percent
-		`<xf numFmtId="49" fontId="1" fillId="0" borderId="2" xfId="0" applyFont="1" applyBorder="1" applyNumberFormat="1"/>` + // 15: Total Text
-		`</cellXfs>` +
-		`<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>` +
-		`</styleSheet>`)
-}
-
-func sharedStringsXML(pool *sharedStringPool) []byte {
-	var b strings.Builder
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
-	fmt.Fprintf(&b, `<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="%d" uniqueCount="%d">`, len(pool.items), len(pool.items))
-	for _, s := range pool.items {
-		b.WriteString(`<si><t xml:space="preserve">`)
-		b.WriteString(xmlEscape(s))
-		b.WriteString(`</t></si>`)
-	}
-	b.WriteString(`</sst>`)
-	return []byte(b.String())
-}
-
-func worksheetXML(s xlsxSheet, pool *sharedStringPool) []byte {
-	var b strings.Builder
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`)
-	b.WriteString(`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`)
-	if len(s.widths) > 0 {
-		b.WriteString(`<cols>`)
-		for i, w := range s.widths {
-			fmt.Fprintf(&b, `<col min="%d" max="%d" width="%.1f" customWidth="1"/>`, i+1, i+1, w)
-		}
-		b.WriteString(`</cols>`)
-	}
-	b.WriteString(`<sheetData>`)
-	for rIdx, row := range s.rows {
-		rowNum := rIdx + 1
-		if len(row) == 0 {
-			fmt.Fprintf(&b, `<row r="%d"/>`, rowNum)
-			continue
-		}
-		fmt.Fprintf(&b, `<row r="%d">`, rowNum)
-		for cIdx, c := range row {
-			ref := cellRef(cIdx+1, rowNum)
-			switch c.kind {
-			case cellEmpty:
-				if c.style != 0 {
-					fmt.Fprintf(&b, `<c r="%s" s="%d"/>`, ref, c.style)
-				}
-			case cellText:
-				id := pool.intern(c.text)
-				fmt.Fprintf(&b, `<c r="%s" t="s" s="%d"><v>%d</v></c>`, ref, c.style, id)
-			case cellNumber:
-				fmt.Fprintf(&b, `<c r="%s" t="n" s="%d"><v>%s</v></c>`, ref, c.style, strconv.FormatFloat(c.num, 'f', -1, 64))
-			}
-		}
-		b.WriteString(`</row>`)
-	}
-	b.WriteString(`</sheetData></worksheet>`)
-	return []byte(b.String())
 }

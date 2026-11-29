@@ -2,7 +2,7 @@
 
 <img src="assets/icon.png" alt="Samuel 应用图标" width="160">
 
-**原生 macOS 菜单栏行情监控、多账户高精度持仓账本与 AI 宏观/持仓研判应用（当前版本：1.4.0）。**
+**原生 macOS 菜单栏行情监控、独立生活记账与预算、多账户高精度持仓账本及 AI 宏观/持仓研判应用（当前版本：v1.5.1 / `macos-v1.5.1`）。**
 
 [![macOS](https://img.shields.io/badge/macOS-13%2B%20Universal-000000)](https://github.com/hrthas-king/Samuel_MacOs/releases/latest)
 ![Go](https://img.shields.io/badge/Go-1.24%2B-00ADD8)
@@ -12,12 +12,14 @@
 
 > **关于名字**
 >
-> Samuel 致敬电报先驱 Samuel F. B. Morse。1844 年，他从华盛顿向巴尔的摩的 Alfred Vail 发送了著名电报，展示了电信号跨越距离传递信息的可能。本仓库是 **Samuel macOS 1.4.0** 独立版主线仓库，包含原生 SwiftUI/AppKit 菜单栏面板、独立后台行情/账本/研判助手 `SamuelData` 以及完整可构建源码。
+> Samuel 致敬电报先驱 Samuel F. B. Morse。1844 年，他从华盛顿向巴尔的摩的 Alfred Vail 发送了著名电报，展示了电信号跨越距离传递信息的可能。本仓库是 **Samuel macOS** 独立版主线仓库，包含原生 SwiftUI/AppKit 菜单栏面板、独立后台助手 `SamuelData` 以及完整可构建源码。
 
 ---
 
-## 核心功能（1.4.0）
+## 核心功能（v1.5.1）
 
+- **菜单栏主题外观与缩写分组（1.5.1 新增）**：设置中新增 **主题外观** 切换（`跟随系统` / `浅色` / `深色`，同步生效至菜单栏弹层、持仓窗口、记账窗口与宏观面板并持久化保存）；行情分组选择框收起时显示简洁缩写（如 `VOO/QQQ`、`CAC40/DAX`、`NDX/SPX`），展开下拉仍保留完整中英文名称。
+- **记账（1.5.0+ 独立窗口）**：与投资持仓完全隔离的独立人民币生活账本（`bookkeeping.json`，精确到「分」），支持自定义期初基准与余额（支持历史补录时同步前移期初）、一/二级分类体系与自定义扩展/归档、每日流水筛选与小计、按月支出预算（80% / 100% / 超支 / 零预算精确预警、可一键复制上月额度）、自然日/自然月收支与期末现金走势图（保留周末与节假日，容纳负结余）、月/年支出与收入一/二级明细汇总，以及冻结快照导出原生 Excel（`.xlsx`）。
 - **菜单栏双标的实时行情与网络诊断**：在 macOS 顶部菜单栏展示出口地区、实时网速、延迟与当前关注组合的两个标的报价及涨跌幅；支持 11 组内置行情与自定义美股/A 股/港股组合。
 - **分时详情与多源数据校验**：统一按北京时间 `10:00` 至次日 `09:00` 绘制分时图（悬停查看、单击固定），完整区分美股盘前、盘中、盘后与 Blue Ocean 夜盘，结合 Yahoo HTTP 429 自动退避与并行公共图表回退，并在下方展示盘口、美股美元总市值、指数 PE/PB 近 10 年历史分位、宏观日历与关联资讯。
 - **我的持仓（1.4.0 新增独立可缩放窗口）**：多账户 `big.Rat` 高精度十进制账本，移动加权平均成本核算、沪深北/美股/独立 `USD/CNY` 汇率实时人民币折算、**清仓亏损与总亏损总览**、**场外基金 24×5 基准跟踪**（如用 `QQQ` 跟踪场外纳指）、**安全删除持仓**、待补录快照校正以及冻结快照导出三表合一原生 Excel（`.xlsx`）。
@@ -27,9 +29,9 @@
 
 ## 下载与安装
 
-详细界面说明与故障排查请参阅 [macOS 使用说明](macos/README.md) 与 [更新记录](docs/CHANGELOG.md)。
+详细界面说明与故障排查请参阅 [macOS 使用说明](macos/README.md)、[更新记录](docs/CHANGELOG.md) 与 [v1.5.1 发布说明](docs/releases/macos-v1.5.1.md)。
 
-1. 前往 [Releases 最新版本](https://github.com/hrthas-king/Samuel_MacOs/releases/latest)（或 [v1.4.0 发布页](https://github.com/hrthas-king/Samuel_MacOs/releases/tag/macos-v1.4.0)）下载 `Samuel-1.4.0-macos-universal.zip`。
+1. 前往 [Releases 最新版本](https://github.com/hrthas-king/Samuel_MacOs/releases/latest)（或 [v1.5.1 发布页](https://github.com/hrthas-king/Samuel_MacOs/releases/tag/macos-v1.5.1)）下载 `Samuel-1.5.1-macos-universal.zip`。
    - 单个 Universal 安装包同时兼容 **macOS 13 及以上** 的 Apple Silicon（M 系列）与 Intel Mac，无需额外安装 Go 或其他运行时。
    - 如需校验压缩包完整性，可同时下载同页的 `SHA256SUMS-macos.txt` 并在目录内执行：
      ```sh
@@ -39,8 +41,20 @@
    > **提示**：当前发布包采用临时签名（ad-hoc signing），尚未经过 Apple 公证；首次打开若受 Gatekeeper 拦截，请在 **系统设置 → 隐私与安全性** 中点击「仍要打开」。
 3. 点击菜单栏顶部 Samuel 行情条即可打开主面板：
    - 点击 **持仓** 打开独立的「我的持仓」窗口（支持 **AI 总结**、添加持仓/记交易、资金流水、期初/补录与导出 Excel）。
+   - 点击 **记账**（断网或行情服务异常页亦保留入口）打开独立的「记账」窗口，可与持仓窗口同时打开，互不干扰。
    - 点击 **宏观** 打开美股宏观情绪与择时面板。
-   - 点击右上角 **齿轮** 可切换语言（简体中文 / English）、刷新间隔（1 / 2 / 5 秒）、网速显示、涨跌配色（红涨绿跌 / 绿涨红跌）、登录时启动与自定义行情组合。
+   - 点击右上角 **齿轮** 可切换语言（简体中文 / English）、刷新间隔（1 / 2 / 5 秒）、主题外观（跟随系统 / 浅色 / 深色）、网速显示、涨跌配色（红涨绿跌 / 绿涨红跌）、登录时启动与自定义行情组合。
+
+---
+
+## 记账（v1.5.0）
+
+点击菜单栏「持仓」旁的 **记账** 打开独立可缩放窗口（`Cmd+N` 快速记一笔）。生活收支使用完全独立的人民币账本，断网或行情/汇率不可用时仍可完整记账与出表：
+
+- **现金口径与期初设置**：「记账总现金 · 截至今日」按 `期初余额 + 基准日至今日收入 − 同期支出` 精确到「分」计算，与证券持仓可用现金完全隔离。期初是基准日首笔流水发生前的余额；`0` 代表真实零余额，留空代表待补录（可先记流水再补期初）。若补录日期早于已确认期初，界面会引导同时前移基准日并确认新期初余额，避免重复计入。
+- **预算预警与跨月纠错**：按月独立设置人民币支出总预算，支持一键复制上月额度（剩余额度不结转）。使用率达 `80%` 显示「接近上限（≥80%）」，达 `100%` 显示「已用完」，超支后显示实际比例（如 `120.00%`）与超支额，进度条上限填满；零预算发生支出直接判定超支而不做除零运算。修改日期跨月（如从 1 月移到 2 月）或删除流水时，Go 后端使用同一账本修订版本同时重算两月预算及受影响日期之后的全部现金走势。
+- **分类、筛选与每日流水**：内置一级分类（工资、其他收入 / 餐饮、交通、住房、购物、医疗、其他支出）及其常用二级分类（如基本工资、奖金绩效、理财分红、正餐外卖、咖啡饮品、房租房贷等），支持自定义一级/二级分类、改名（历史流水同步追溯）与归档（归档后不再作为新建默认选项，历史查询仍可筛选）。支持按月份、类型、一级/二级分类与关键词（匹配备注和上下级分类中英文）组合筛选；筛选后的日小计明确标为「筛选小计」，顶部预算与月报/年报始终统计完整月份。
+- **月报、年报与 Excel 导出**：月报按完整自然日（保留 2 月 29 日、周末与节假日）绘制每日收支曲线，并在下方分别呈现 **支出分类明细（一级 / 二级）** 与 **收入分类明细（一级 / 二级）**；年报按 `1–12` 月展示每月收支与净结余（纵轴自动容纳负结余）、月末现金走势，以及年度一/二级支出与收入汇总明细。导出支持完整月份或完整年度，在「流水」工作表中列出 `一级分类` 与 `二级分类`，并在「收支与现金汇总」中附带收支分类一/二级汇总表（金额、比例均为数值单元格）。
 
 ---
 
@@ -125,11 +139,12 @@ test -e "$sentinel_dir/.env" || install -m 600 .env.example "$sentinel_dir/.env"
 | --- | --- |
 | `~/Library/Application Support/Samuel/config.json` | 菜单栏行情组合、刷新间隔、语言、配色偏好 |
 | `~/Library/Application Support/Samuel/portfolio.json` | 「我的持仓」交易流水、期初快照与估值模式状态 |
+| `~/Library/Application Support/Samuel/bookkeeping.json` | 「记账」独立人民币生活账本（首次写入时建立，`chmod 600`） |
 | `~/Library/Application Support/Samuel/us_market_sentinel/.env` | FRED 密钥与 API / CLI 模型私有配置（`chmod 600`） |
 | `~/Library/Application Support/Samuel/us_market_sentinel/portfolio-ai-latest.json` | 最新一次持仓「AI 总结」报告 JSON |
 | `~/Library/Application Support/Samuel/us_market_sentinel/snapshots/` | 历次宏观研判快照（供 `calibrate` 回填胜率） |
 
-可以通过环境变量 `SAMUEL_CONFIG` 自定义主配置文件路径（持仓账本默认随配置目录相邻存放）。
+可以通过环境变量 `SAMUEL_CONFIG` 自定义主配置文件路径（持仓账本与记账账本默认随配置目录相邻存放，亦兼容旧 `PULSEBAR_CONFIG` 环境变量；仅打开记账视图而不写入数据时不会创建 `bookkeeping.json`）。
 
 ---
 
@@ -147,10 +162,10 @@ CGO_ENABLED=0 go vet ./...
 gofmt -l cmd internal
 
 # 构建 Apple Silicon + Intel 双架构 Universal App（输出至 dist/）
-bash scripts/build-macos.sh 1.4.0
+bash scripts/build-macos.sh 1.5.1
 ```
 
-> **源码结构导航**：[`macos/`](macos/)（SwiftUI & AppKit 菜单栏面板、持仓与 AI 总结窗口）· [`cmd/samuel-data/`](cmd/samuel-data/)（macOS 独立行助服务与持仓/研判子命令）· [`internal/portfolio/`](internal/portfolio/)（高精度账本引擎、估值与 `.xlsx` 导出）· [`internal/market/`](internal/market/)（多源实时行情、429 冷却、并行图表回退与个股研究聚合）· [`internal/us_market_sentinel/`](internal/us_market_sentinel/)（宏观情绪量化打分与 AI 持仓/宏观研判）· [`docs/`](docs/)（[架构说明](docs/ARCHITECTURE.md)、[更新记录](docs/CHANGELOG.md)）。
+> **源码结构导航**：[`macos/`](macos/)（SwiftUI & AppKit 菜单栏面板、持仓/记账与 AI 总结窗口）· [`cmd/samuel-data/`](cmd/samuel-data/)（macOS 独立助手服务与持仓/记账/研判接口）· [`internal/bookkeeping/`](internal/bookkeeping/)（生活记账账本、预算、月报/年报与 `.xlsx` 导出）· [`internal/portfolio/`](internal/portfolio/)（高精度持仓账本引擎与 `.xlsx` 导出）· [`internal/xlsx/`](internal/xlsx/) & [`internal/localfile/`](internal/localfile/)（共享原生 Excel 写入器与原子文件落盘）· [`internal/market/`](internal/market/)（多源实时行情、429 冷却、并行图表回退与个股研究聚合）· [`internal/us_market_sentinel/`](internal/us_market_sentinel/)（宏观情绪量化打分与 AI 持仓/宏观研判）· [`docs/`](docs/)（[架构说明](docs/ARCHITECTURE.md)、[更新记录](docs/CHANGELOG.md)、[验证记录](docs/VALIDATION.md)）。
 >
 > *说明：仓库内同时保留了 [`cmd/pulsebar/`](cmd/pulsebar/) 与 [`scripts/verify.ps1`](scripts/verify.ps1) 等共享跨平台核心包，以便延续完整的 CI 测试检查。*
 

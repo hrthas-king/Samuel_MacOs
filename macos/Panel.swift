@@ -11,6 +11,7 @@ struct Panel: View {
     let size: CGSize
     let close: () -> Void
     let openPortfolio: () -> Void
+    let openBookkeeping: () -> Void
     let quit: () -> Void
     @ViewState private var showingSettings = false
     @ViewState private var showingSentinel = false
@@ -34,6 +35,7 @@ struct Panel: View {
                         .foregroundStyle(.secondary)
                     if feed.failed { Button("重试 / Retry") { feed.start() } }
                     Button("我的持仓 / Portfolio", action: openPortfolio)
+                    Button("记账 / Bookkeeping", action: openBookkeeping)
                     Button("美股宏观 / Macro Sentinel") { showingSentinel = true }
                     Button("退出 Samuel / Quit Samuel", action: quit)
                 }
@@ -41,6 +43,7 @@ struct Panel: View {
             }
         }
         .frame(width: size.width, height: size.height)
+        .preferredColorScheme(feed.frame?.preferredColorScheme)
         .disabled(editingResearch)
         .accessibilityHidden(editingResearch)
         .overlay {
@@ -57,19 +60,38 @@ struct Panel: View {
 
     private func content(_ state: Frame) -> some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Image(systemName: "chart.line.uptrend.xyaxis")
                     .foregroundStyle(.tint)
-                Picker(state.tr("行情分组", "Market group"), selection: Binding(
-                    get: { state.group }, set: { feed.send("group", value: $0) }
-                )) {
+                Menu {
                     ForEach(state.groups) { group in
-                        Text(group.name).tag(group.id)
+                        Button {
+                            feed.send("group", value: group.id)
+                        } label: {
+                            if group.id == state.group {
+                                Label(group.name, systemImage: "checkmark")
+                            } else {
+                                Text(group.name)
+                            }
+                        }
                     }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(selectedGroupShortName(state))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
                 }
-                .labelsHidden()
-                .frame(minWidth: 130)
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help(selectedGroupFullName(state))
                 .accessibilityLabel(state.tr("行情分组", "Market group"))
+                Spacer(minLength: 4)
                 Button { feed.send("refresh") } label: {
                     Image(systemName: "arrow.clockwise")
                 }
@@ -77,10 +99,17 @@ struct Panel: View {
                 Button(action: openPortfolio) {
                     Label(state.tr("持仓", "Portfolio"), systemImage: "briefcase")
                 }
+                .fixedSize()
                 .help(state.tr("我的持仓 · 手动录入、实时估值与导出", "My Portfolio · Holdings, live valuation & Excel export"))
+                Button(action: openBookkeeping) {
+                    Label(state.tr("记账", "Bookkeeping"), systemImage: "book.closed")
+                }
+                .fixedSize()
+                .help(state.tr("记账 · 收支、预算与现金", "Bookkeeping · Cash, income and budgets"))
                 Button { showingSentinel = true } label: {
                     Label(state.tr("宏观", "Macro"), systemImage: "gauge.with.dots.needle.50percent")
                 }
+                .fixedSize()
                 .help(state.tr("美股宏观情绪与择时", "US Market Macro Sentinel"))
                 Button {
                     showingSettings.toggle()
@@ -171,6 +200,18 @@ struct Panel: View {
                     }
                     .labelsHidden()
                     .accessibilityLabel(interval)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(state.tr("主题外观", "Appearance")).font(.caption).foregroundStyle(.secondary)
+                    Picker(state.tr("主题外观", "Appearance"), selection: Binding(
+                        get: { state.effectiveTheme }, set: { feed.send("theme", value: $0) }
+                    )) {
+                        Text(state.tr("跟随系统", "System")).tag("system")
+                        Text(state.tr("浅色", "Light")).tag("light")
+                        Text(state.tr("深色", "Dark")).tag("dark")
+                    }
+                    .labelsHidden()
+                    .accessibilityLabel(state.tr("主题外观", "Appearance"))
                 }
             }
             .pickerStyle(.segmented)
@@ -315,6 +356,14 @@ struct Panel: View {
 
     private func note(_ text: String) -> some View {
         Text(text).font(.caption).foregroundStyle(.secondary)
+    }
+
+    private func selectedGroupShortName(_ state: Frame) -> String {
+        state.groups.first(where: { $0.id == state.group })?.displayShortName ?? state.group
+    }
+
+    private func selectedGroupFullName(_ state: Frame) -> String {
+        state.groups.first(where: { $0.id == state.group })?.name ?? state.tr("行情分组", "Market group")
     }
 }
 

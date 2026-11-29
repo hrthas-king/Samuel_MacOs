@@ -8,7 +8,15 @@ enum SamuelHelper {
 struct MarketGroup: Decodable, Identifiable {
     let id: String
     let name: String
+    let shortName: String?
     let custom: Bool
+
+    var displayShortName: String {
+        if let shortName, !shortName.isEmpty {
+            return shortName
+        }
+        return name.replacingOccurrences(of: " / ", with: "/")
+    }
 }
 
 struct MarketQuote: Decodable, Identifiable {
@@ -325,6 +333,7 @@ struct PortfolioReplyEnvelope: Decodable {
 
 struct Frame: Decodable {
     let language: String
+    let theme: String?
     let interval: Int
     let upIsRed, showNet: Bool
     let status, country, latency, up, down, group: String
@@ -335,6 +344,21 @@ struct Frame: Decodable {
     let notice: String
     let validating: Bool
 
+    var effectiveTheme: String {
+        switch theme {
+        case "light", "dark", "system": return theme!
+        default: return "system"
+        }
+    }
+
+    var preferredColorScheme: ColorScheme? {
+        switch effectiveTheme {
+        case "light": return .light
+        case "dark": return .dark
+        default: return nil
+        }
+    }
+
     func tr(_ chinese: String, _ english: String) -> String {
         language == "en" ? english : chinese
     }
@@ -343,6 +367,11 @@ struct Frame: Decodable {
 func percentText(_ value: Double?) -> String {
     guard let value = value, value.isFinite else { return "–" }
     return String(format: "%+.2f%%", abs(value) < 0.005 ? 0 : value)
+}
+
+private enum HelperReply {
+    case portfolio(PortfolioReply)
+    case bookkeeping(BookReply)
 }
 
 @MainActor
@@ -360,7 +389,7 @@ final class Feed: ObservableObject {
     private var generation = UUID()
     private var isVisible = false
     private let writer = DispatchQueue(label: "Samuel.command")
-    private var pendingReplies: [String: CheckedContinuation<PortfolioReply, Error>] = [:]
+    private var pendingReplies: [String: CheckedContinuation<HelperReply, Error>] = [:]
 
     func start() {
         guard process == nil else { return }
@@ -412,8 +441,13 @@ final class Feed: ObservableObject {
                     portfolio = snap
                 }
                 if let cont = pendingReplies.removeValue(forKey: reply.reqId) {
-                    cont.resume(returning: reply)
+                    cont.resume(returning: .portfolio(reply))
                 }
+                continue
+            }
+            if let envelope = try? JSONDecoder().decode(BookEnvelope.self, from: line) {
+                let reply = envelope.bookkeepingReply
+                pendingReplies.removeValue(forKey: reply.reqId)?.resume(returning: .bookkeeping(reply))
                 continue
             }
             guard let latest = try? JSONDecoder().decode(Frame.self, from: line) else { continue }
@@ -468,6 +502,23 @@ final class Feed: ObservableObject {
     }
 
     func portfolioCall(_ action: String, value: String = "", second: String = "", on: Bool = false, payload: Any? = nil) async throws -> PortfolioReply {
+        guard case .portfolio(let reply) = try await request(action, value: value, second: second, on: on, payload: payload) else {
+            throw CocoaError(.coderReadCorrupt)
+        }
+        return reply
+    }
+
+    func bookkeepingCall(_ action: String, _ payload: [String: Any]) async throws -> BookReply {
+        guard case .bookkeeping(let reply) = try await request("bookkeeping_" + action, payload: payload) else {
+            throw CocoaError(.coderReadCorrupt)
+        }
+        guard reply.ok else {
+            throw NSError(domain: "Bookkeeping", code: 1, userInfo: [NSLocalizedDescriptionKey: reply.error ?? "记账请求失败 / Bookkeeping request failed"])
+        }
+        return reply
+    }
+
+    private func request(_ action: String, value: String = "", second: String = "", on: Bool = false, payload: Any? = nil) async throws -> HelperReply {
         guard let handle = input else {
             throw NSError(domain: "SamuelFeed", code: -2, userInfo: [NSLocalizedDescriptionKey: "行情服务未连接 / Data service not connected"])
         }

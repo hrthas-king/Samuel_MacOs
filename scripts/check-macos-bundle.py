@@ -27,9 +27,16 @@ with TemporaryDirectory() as tmp:
         root / "tests/macos/ChartWindowTests.swift", "-o", geometry,
     ], check=True)
     subprocess.run([geometry], check=True)
+    book_charts = Path(tmp) / "BookkeepingChartTests"
+    subprocess.run([
+        "xcrun", "swiftc", "-parse-as-library", root / "macos/ChartDrawing.swift",
+        root / "tests/macos/BookkeepingChartTests.swift", "-o", book_charts,
+    ], check=True)
+    subprocess.run([book_charts], check=True)
     config = Path(tmp) / "config.json"
     commands = [
         {"action": "language", "value": "en"},
+        {"action": "theme", "value": "dark"},
         {"action": "interval", "number": 5},
         {"action": "network", "on": True},
         {"action": "group", "value": "soxx_smh"},
@@ -44,7 +51,10 @@ with TemporaryDirectory() as tmp:
     frames = [json.loads(line) for line in result.stdout.splitlines()]
     assert frames[0]["group"] == "voo_qqq" and "chart" not in frames[0]
     assert frames[-1]["group"] == "soxx_smh" and "chart" not in frames[-1]
-    assert frames[-1]["language"] == "en" and frames[-1]["showNet"] and frames[-1]["interval"] == 5
+    assert frames[-1]["language"] == "en" and frames[-1]["theme"] == "dark" and frames[-1]["showNet"] and frames[-1]["interval"] == 5
+    groups_by_id = {g["id"]: g for g in frames[-1]["groups"]}
+    assert groups_by_id["eu_indices"]["shortName"] == "CAC40/DAX", groups_by_id["eu_indices"]
+    assert groups_by_id["voo_qqq"]["shortName"] == "VOO/QQQ", groups_by_id["voo_qqq"]
     chart_frame = next(frame for frame in frames if frame.get("chart", {}).get("symbol") == "SOXX")
     chart = chart_frame["chart"]
     beijing = timezone(timedelta(hours=8))
@@ -54,7 +64,8 @@ with TemporaryDirectory() as tmp:
     stamps = [point["Time"] for point in chart["points"]]
     assert stamps == sorted(set(stamps)) and all(start.timestamp() <= t <= end.timestamp() for t in stamps)
     assert chart["breaks"] == [i for i in range(1, len(stamps)) if stamps[i] - stamps[i-1] > 15 * 60]
-    assert json.loads(config.read_text())["market_group"] == "soxx_smh"
+    saved_cfg = json.loads(config.read_text())
+    assert saved_cfg["market_group"] == "soxx_smh" and saved_cfg["theme"] == "dark"
     subprocess.run([app, "--check-feed"], input=json.dumps(chart_frame) + "\n", text=True, check=True)
     # Ordinary quote mode must not initialize Sentinel or its storage.
     sentinel_dir = config.parent / "us_market_sentinel"
@@ -166,4 +177,86 @@ with TemporaryDirectory() as tmp:
         assert sheet_names == ["资产总览", "持仓明细", "交易流水"], sheet_names
         sst = [el.text or "" for el in ET.fromstring(zf.read("xl/sharedStrings.xml")).iter("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}t")]
         assert "000001" in sst
+
+    # Bookkeeping 1.5.0 end-to-end regression on compiled Universal binaries (isolated, offline-safe).
+    book_dir = Path(tmp) / "bookkeeping_dir"
+    book_cfg = book_dir / "config.json"
+    book_file = book_dir / "bookkeeping.json"
+    book_xlsx = Path(tmp) / "Samuel_Bookkeeping_Check.xlsx"
+    bproc = subprocess.Popen(
+        [helper],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        env={**offline, "SAMUEL_CONFIG": str(book_cfg)},
+        text=True,
+    )
+    def send_book(action, payload, req_id):
+        bproc.stdin.write(json.dumps({"action": action, "reqId": req_id, "payload": payload}) + "\n")
+        bproc.stdin.flush()
+        while True:
+            line = bproc.stdout.readline()
+            assert line, f"helper exited while waiting for {req_id}"
+            obj = json.loads(line)
+            if "bookkeepingReply" in obj and obj["bookkeepingReply"].get("reqId") == req_id:
+                return obj["bookkeepingReply"]
+
+    def q(month, year=2026):
+        return {"timeZone": "Asia/Shanghai", "month": month, "year": year, "type": "", "categoryId": "", "search": "", "offset": 0}
+
+    q0 = send_book("bookkeeping_query", {"query": q("2026-01")}, "bk0")
+    assert q0["ok"] and q0["view"]["cashFen"] is None and not book_file.exists()
+
+    b1 = send_book("bookkeeping_opening", {"expectedRevision": 0, "date": "2026-01-01", "amountFen": 100000, "query": q("2026-01")}, "bk1")
+    rev = b1["view"]["revision"]
+    b2 = send_book("bookkeeping_budget", {"expectedRevision": rev, "month": "2026-01", "amountFen": 10000, "query": q("2026-01")}, "bk2")
+    rev = b2["view"]["revision"]
+    b3 = send_book("bookkeeping_copy_budget", {"expectedRevision": rev, "month": "2026-02", "query": q("2026-01")}, "bk3")
+    rev = b3["view"]["revision"]
+    b4 = send_book("bookkeeping_add", {"expectedRevision": rev, "id": "inc1", "type": "income", "date": "2026-01-31", "amountFen": 20000, "categoryId": "salary-bonus", "note": "Bonus", "query": q("2026-01")}, "bk4")
+    rev = b4["view"]["revision"]
+    b5 = send_book("bookkeeping_add", {"expectedRevision": rev, "id": "exp1", "type": "expense", "date": "2026-01-31", "amountFen": 8000, "categoryId": "food-meals", "note": "Dinner", "query": q("2026-01")}, "bk5")
+    rev = b5["view"]["revision"]
+    assert b5["ok"] and b5["view"]["months"][0]["cashFen"] == 112000 and b5["view"]["budget"]["state"] == "warning"
+    assert b5["view"]["expenseBreakdown"][0]["categoryId"] == "food"
+    assert b5["view"]["expenseBreakdown"][0]["subcategories"][0]["categoryId"] == "food-meals"
+    assert b5["view"]["incomeBreakdown"][0]["categoryId"] == "salary"
+    assert b5["view"]["incomeBreakdown"][0]["subcategories"][0]["categoryId"] == "salary-bonus"
+
+    # Idempotent retry & stale revision check.
+    b5_dup = send_book("bookkeeping_add", {"expectedRevision": rev - 1, "id": "exp1", "type": "expense", "date": "2026-01-31", "amountFen": 8000, "categoryId": "food-meals", "note": "Dinner", "query": q("2026-01")}, "bk5d")
+    assert b5_dup["ok"] and b5_dup["view"]["revision"] == rev
+    b_stale = send_book("bookkeeping_add", {"expectedRevision": rev - 1, "id": "exp2", "type": "expense", "date": "2026-01-31", "amountFen": 100, "categoryId": "food-meals", "note": "Stale", "query": q("2026-01")}, "bkst")
+    assert not b_stale["ok"]
+
+    # Cross-month move to 2026-02-01 -> Jan recovers to 1200.00 (0%), Feb drops to 1120.00 (80% warning).
+    b6 = send_book("bookkeeping_edit", {"expectedRevision": rev, "id": "exp1", "type": "expense", "date": "2026-02-01", "amountFen": 8000, "categoryId": "food-meals", "note": "Dinner", "query": q("2026-02")}, "bk6")
+    rev = b6["view"]["revision"]
+    assert b6["ok"] and b6["view"]["months"][0]["cashFen"] == 120000 and b6["view"]["months"][1]["cashFen"] == 112000 and b6["view"]["budget"]["state"] == "warning"
+
+    # Edit to 100.00 -> 100% full, then pin export before deleting.
+    b7 = send_book("bookkeeping_edit", {"expectedRevision": rev, "id": "exp1", "type": "expense", "date": "2026-02-01", "amountFen": 10000, "categoryId": "food-meals", "note": "Dinner", "query": q("2026-02")}, "bk7")
+    rev = b7["view"]["revision"]
+    assert b7["ok"] and b7["view"]["budget"]["state"] == "full" and b7["view"]["months"][1]["cashFen"] == 110000
+
+    bpin = send_book("bookkeeping_pin_export", {"expectedRevision": rev, "scope": "year", "period": "2026", "query": q("2026-02")}, "bkpin")
+    assert bpin["ok"] and bpin["token"]
+
+    b8 = send_book("bookkeeping_delete", {"expectedRevision": rev, "id": "exp1", "query": q("2026-02")}, "bk8")
+    assert b8["ok"] and b8["view"]["months"][1]["cashFen"] == 120000 and b8["view"]["budget"]["state"] == "normal"
+
+    bwrite = send_book("bookkeeping_write_export", {"token": bpin["token"], "path": str(book_xlsx)}, "bkwrite")
+    assert bwrite["ok"]
+    bproc.stdin.close()
+    assert bproc.wait(timeout=10) == 0
+
+    subprocess.run([app, "--check-bookkeeping"], input=json.dumps({"bookkeepingReply": b8}) + "\n", text=True, check=True)
+    assert book_file.exists() and book_xlsx.exists()
+    with zipfile.ZipFile(book_xlsx) as bzf:
+        bwb_xml = ET.fromstring(bzf.read("xl/workbook.xml"))
+        bsheets = [el.attrib["name"] for el in bwb_xml.iter("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}sheet")]
+        assert bsheets == ["流水", "月度预算", "收支与现金汇总"], bsheets
+        bsheet2 = bzf.read("xl/worksheets/sheet2.xml")
+        assert b't="n"' in bsheet2
+        bsst = [el.text or "" for el in ET.fromstring(bzf.read("xl/sharedStrings.xml")).iter("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}t")]
+        assert "Dinner" in bsst and "正餐外卖" in bsst and "奖金绩效" in bsst  # Export used pinned pre-delete snapshot & 2-level categories.
+
 

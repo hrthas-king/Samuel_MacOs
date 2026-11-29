@@ -10,6 +10,7 @@ final class SamuelDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, 
     private let sentinel = SentinelStore()
     private let portfolioAI = PortfolioAIStore()
     private var portfolioWindow: NSWindow?
+    private var bookkeepingWindow: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let button = item.button else { return }
@@ -21,8 +22,10 @@ final class SamuelDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, 
         popover.behavior = .transient
         popover.delegate = self
         feed.onFrame = { [weak self] state in
+            self?.applyTheme(state.effectiveTheme)
             self?.showStatus(state)
             self?.updatePortfolioTitle(state)
+            self?.bookkeepingWindow?.title = state.tr("记账", "Bookkeeping")
             if self?.portfolioWindow?.isVisible == true && state.portfolio == nil {
                 self?.feed.setPortfolioVisible(true)
             }
@@ -37,14 +40,18 @@ final class SamuelDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, 
         }
         guard let button = item.button else { return }
         let work = button.window?.screen?.visibleFrame ?? NSScreen.main?.visibleFrame
-        let size = CGSize(width: min(484, (work?.width ?? 540) - 28),
+        let size = CGSize(width: min(560, (work?.width ?? 620) - 28),
                           height: min(592, (work?.height ?? 655) - 38))
         let panel = Panel(feed: feed, sentinel: sentinel, size: size,
                           close: { [weak self] in self?.popover.performClose(nil) },
                           openPortfolio: { [weak self] in self?.openPortfolioWindow() },
+                          openBookkeeping: { [weak self] in self?.openBookkeepingWindow() },
                           quit: { NSApp.terminate(nil) })
         popover.contentSize = size
         popover.contentViewController = NSHostingController(rootView: panel)
+        if let state = feed.frame {
+            applyTheme(state.effectiveTheme)
+        }
         feed.setVisible(true)
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
@@ -65,6 +72,7 @@ final class SamuelDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, 
             win.minSize = NSSize(width: 860, height: 520)
             win.isReleasedWhenClosed = false
             win.delegate = self
+            win.appearance = NSApp.appearance
             win.title = feed.frame?.tr("我的持仓", "My Portfolio") ?? "我的持仓"
             win.contentViewController = NSHostingController(rootView: PortfolioView(feed: feed, aiStore: portfolioAI, hostWindow: { [weak win] in win }))
             win.center()
@@ -78,10 +86,47 @@ final class SamuelDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, 
         feed.setPortfolioVisible(true)
     }
 
+    func openBookkeepingWindow() {
+        popover.performClose(nil)
+        if bookkeepingWindow == nil {
+            let screen = NSScreen.main?.visibleFrame.size ?? CGSize(width: 1200, height: 840)
+            let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: min(1080, screen.width - 60), height: min(740, screen.height - 70)),
+                               styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+            win.minSize = NSSize(width: 820, height: 540)
+            win.isReleasedWhenClosed = false
+            win.delegate = self
+            win.appearance = NSApp.appearance
+            win.title = feed.frame?.tr("记账", "Bookkeeping") ?? "记账"
+            win.contentViewController = NSHostingController(rootView: BookkeepingView(feed: feed, hostWindow: { [weak win] in win }))
+            win.center()
+            bookkeepingWindow = win
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        bookkeepingWindow?.makeKeyAndOrderFront(nil)
+    }
+
     private func updatePortfolioTitle(_ state: Frame?) {
         guard let win = portfolioWindow, let state else { return }
         let wanted = state.tr("我的持仓", "My Portfolio")
         if win.title != wanted { win.title = wanted }
+    }
+
+    private func applyTheme(_ theme: String) {
+        let appearance: NSAppearance?
+        switch theme {
+        case "light":
+            appearance = NSAppearance(named: .aqua)
+        case "dark":
+            appearance = NSAppearance(named: .darkAqua)
+        default:
+            appearance = nil
+        }
+        if NSApp.appearance?.name != appearance?.name {
+            NSApp.appearance = appearance
+        }
+        popover.appearance = appearance
+        portfolioWindow?.appearance = appearance
+        bookkeepingWindow?.appearance = appearance
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -153,6 +198,14 @@ enum SamuelApp {
             guard let line = readLine(), let data = line.data(using: .utf8),
                   let state = try? JSONDecoder().decode(Frame.self, from: data),
                   state.groups.contains(where: { $0.id == state.group }) else { exit(1) }
+            return
+        }
+        if CommandLine.arguments.contains("--check-bookkeeping") {
+            let data = FileHandle.standardInput.readDataToEndOfFile()
+            guard let envelope = try? JSONDecoder().decode(BookEnvelope.self, from: data),
+                  let view = envelope.bookkeepingReply.view,
+                  view.months.count == 12,
+                  (28...31).contains(view.days.count) else { exit(1) }
             return
         }
         if CommandLine.arguments.contains("--check-portfolio") {

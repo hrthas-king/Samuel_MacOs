@@ -100,12 +100,12 @@ struct IntradayPlot: View {
         }
         for fraction in [CGFloat(0.22), 0.52, 0.82] {
             let at = top + (bottom - top) * fraction
-            ctx.stroke(segment(CGPoint(x: 8, y: at), CGPoint(x: size.width - 8, y: at)),
+            ctx.stroke(chartSegment(CGPoint(x: 8, y: at), CGPoint(x: size.width - 8, y: at)),
                        with: .color(.secondary.opacity(0.17)), style: StrokeStyle(lineWidth: 1, dash: [3, 4]))
         }
         if chart.base >= lower && chart.base <= upper {
             let at = y(chart.base)
-            ctx.stroke(segment(CGPoint(x: 8, y: at), CGPoint(x: size.width - 8, y: at)),
+            ctx.stroke(chartSegment(CGPoint(x: 8, y: at), CGPoint(x: size.width - 8, y: at)),
                        with: .color(.secondary.opacity(0.55)), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
         }
         let points = chart.points.map { CGPoint(x: x($0.time), y: y($0.price)) }
@@ -115,7 +115,7 @@ struct IntradayPlot: View {
         for to in chart.breaks + [points.count] {
             let run = points[from..<to]
             if run.count == 1 {
-                dot(ctx, points[from], radius: 1.6, tint)
+                chartDot(ctx, points[from], radius: 1.6, tint)
             } else {
                 var part = Path()
                 part.addLines(Array(run))
@@ -135,35 +135,25 @@ struct IntradayPlot: View {
             let at = x(event.time)
             guard at - previousMarker > 34 else { continue }
             previousMarker = at
-            ctx.stroke(segment(CGPoint(x: at, y: top), CGPoint(x: at, y: bottom)),
+            ctx.stroke(chartSegment(CGPoint(x: at, y: top), CGPoint(x: at, y: bottom)),
                        with: .color(.secondary.opacity(0.55)), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
             ctx.draw(Text(event.marker).font(.system(size: 9)).foregroundColor(.secondary),
                      at: CGPoint(x: min(max(at, 24), size.width - 24), y: 8))
         }
         ctx.stroke(line, with: .color(tint), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-        dot(ctx, last, radius: 7, tint.opacity(0.18))
-        dot(ctx, last, radius: 3, tint)
+        chartDot(ctx, last, radius: 7, tint.opacity(0.18))
+        chartDot(ctx, last, radius: 3, tint)
         if let point = active {
             let position = CGPoint(x: x(point.time), y: y(point.price))
-            ctx.stroke(segment(CGPoint(x: position.x, y: top), CGPoint(x: position.x, y: bottom)),
+            ctx.stroke(chartSegment(CGPoint(x: position.x, y: top), CGPoint(x: position.x, y: bottom)),
                        with: .color(.secondary), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-            dot(ctx, position, radius: 4, tint)
+            chartDot(ctx, position, radius: 4, tint)
             ctx.stroke(Path(ellipseIn: CGRect(x: position.x - 4, y: position.y - 4, width: 8, height: 8)),
                        with: .color(.white.opacity(0.9)), lineWidth: 1)
         }
     }
 
-    private func segment(_ a: CGPoint, _ b: CGPoint) -> Path {
-        var path = Path()
-        path.move(to: a)
-        path.addLine(to: b)
-        return path
-    }
 
-    private func dot(_ ctx: GraphicsContext, _ p: CGPoint, radius: CGFloat, _ color: Color) {
-        ctx.fill(Path(ellipseIn: CGRect(x: p.x - radius, y: p.y - radius, width: 2 * radius, height: 2 * radius)),
-                 with: .color(color))
-    }
 }
 
 func changeTint(_ move: Double?, _ upIsRed: Bool) -> Color {

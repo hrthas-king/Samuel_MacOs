@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -25,7 +26,7 @@ import (
 	"github.com/hrthas-king/Samuel/internal/watchlist"
 )
 
-var version = "1.4.0"
+var version = "1.5.1"
 
 type command struct {
 	Action  string          `json:"action"`
@@ -38,9 +39,10 @@ type command struct {
 }
 
 type group struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Custom bool   `json:"custom"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	ShortName string `json:"shortName,omitempty"`
+	Custom    bool   `json:"custom"`
 }
 
 type quote struct {
@@ -69,6 +71,7 @@ type chart struct {
 
 type frame struct {
 	Language   string                       `json:"language"`
+	Theme      string                       `json:"theme,omitempty"`
 	Interval   int                          `json:"interval"`
 	UpIsRed    bool                         `json:"upIsRed"`
 	ShowNet    bool                         `json:"showNet"`
@@ -123,7 +126,7 @@ func views(s app.Snapshot, groupID string) []market.View {
 
 func present(s app.Snapshot, c config.Config) frame {
 	f := frame{
-		Language: c.Language, Interval: c.IntervalSeconds, UpIsRed: c.UpIsRed, ShowNet: c.ShowNetDetail,
+		Language: c.Language, Theme: config.NormalizeTheme(c.Theme), Interval: c.IntervalSeconds, UpIsRed: c.UpIsRed, ShowNet: c.ShowNetDetail,
 		Status: string(s.Status), Country: ui.Country(s), Latency: ui.CompactRTT(s), Up: "–", Down: "–", Group: c.MarketGroup,
 		Groups: make([]group, 0, len(market.Groups)+len(c.CustomPairs)), Quotes: []quote{},
 	}
@@ -131,10 +134,11 @@ func present(s app.Snapshot, c config.Config) frame {
 		f.Up, f.Down = ui.CompactSpeed(s.Rates.Up), ui.CompactSpeed(s.Rates.Down)
 	}
 	for _, g := range market.Groups {
-		f.Groups = append(f.Groups, group{g.ID, ui.GroupLabel(c.Language, market.GroupByID(g.ID)), false})
+		spec := market.GroupByID(g.ID)
+		f.Groups = append(f.Groups, group{g.ID, ui.GroupLabel(c.Language, spec), ui.GroupShortLabel(c.Language, spec), false})
 	}
 	for _, pair := range c.CustomPairs {
-		f.Groups = append(f.Groups, group{pair.ID(), pair.Label(), true})
+		f.Groups = append(f.Groups, group{pair.ID(), pair.Label(), strings.ReplaceAll(pair.Label(), " / ", "/"), true})
 	}
 	for _, view := range views(s, c.MarketGroup) {
 		q := quote{
@@ -224,6 +228,9 @@ func run() error {
 		}
 	}()
 
+	book := newBookWorker()
+	defer close(book.input)
+	bookPending := 0
 	port := newPortfolioRuntime(cfg.IntervalSeconds)
 	defer port.close()
 	portTicker := time.NewTicker(time.Duration(app.QuotePollInterval(cfg.IntervalSeconds)) * time.Second)
@@ -317,6 +324,12 @@ func run() error {
 			}
 			_ = encoder.Encode(portfolioReplyEnvelope{PortfolioReply: body})
 			emitFrame = false
+		case reply := <-book.output:
+			bookPending--
+			if err := encoder.Encode(reply); err != nil {
+				return err
+			}
+			emitFrame = false
 		case <-portTicker.C:
 			port.triggerFetches(ctx, false)
 			emitFrame = false
@@ -329,6 +342,12 @@ func run() error {
 			}
 		case cmd, open := <-commands:
 			if !open {
+				for bookPending > 0 {
+					if err := encoder.Encode(<-book.output); err != nil {
+						return err
+					}
+					bookPending--
+				}
 				for port.pendingExports > 0 {
 					res := <-port.exportCh
 					port.pendingExports--
@@ -345,6 +364,18 @@ func run() error {
 					_ = encoder.Encode(portfolioReplyEnvelope{PortfolioReply: body})
 				}
 				return nil
+			}
+			if strings.HasPrefix(cmd.Action, "bookkeeping_") {
+				select {
+				case book.input <- cmd:
+					bookPending++
+				default:
+					if err := encoder.Encode(bookEnvelope{bookReply{ReqID: cmd.ReqID, Error: "记账服务繁忙，请重试 / Bookkeeping busy, please retry"}}); err != nil {
+						return err
+					}
+				}
+				emitFrame = false
+				break
 			}
 			next := cfg
 			if handled, changed := port.handleCommand(ctx, cmd, encoder); handled {
@@ -386,6 +417,11 @@ func run() error {
 					save(next)
 					current.detail.News = market.DetailResult[[]market.NewsItem]{}
 					start = true
+				}
+			case "theme":
+				if config.ValidTheme(cmd.Value) {
+					next.Theme = cmd.Value
+					save(next)
 				}
 			case "network":
 				next.ShowNetDetail = cmd.On

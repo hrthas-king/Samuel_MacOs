@@ -157,6 +157,7 @@ struct PortfolioView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .preferredColorScheme(feed.frame?.preferredColorScheme)
         .sheet(item: $activeSheet) { sheet in
             sheetContent(sheet)
         }
@@ -514,38 +515,6 @@ struct PortfolioView: View {
                 subtitle: totalLossSub
             )
         }
-    }
-
-    private func summaryCard(title: String, value: String, valueColor: Color, subtitle: String, highlighted: Bool = false, action: (() -> Void)? = nil) -> some View {
-        let card = VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 4) {
-                Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)
-                if action != nil {
-                    Image(systemName: "pencil").font(.caption2).foregroundStyle(.secondary)
-                }
-            }
-            Text(value)
-                .font(.system(size: 18, weight: .bold))
-                .monospacedDigit()
-                .foregroundStyle(valueColor)
-                .lineLimit(1)
-                .minimumScaleFactor(0.65)
-            Text(subtitle)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-        }
-        .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
-        .padding(10)
-        .background(
-            highlighted ? Color.accentColor.opacity(0.11) : Color.secondary.opacity(0.08),
-            in: RoundedRectangle(cornerRadius: 10)
-        )
-        if let action {
-            return AnyView(Button(action: action) { card }.buttonStyle(.plain))
-        }
-        return AnyView(card)
     }
 
     // MARK: - Empty Onboarding
@@ -1139,42 +1108,23 @@ struct PortfolioView: View {
                     bannerError = pinRep.error ?? tr("无法冻结导出快照", "Failed to freeze snapshot")
                     return
                 }
-                let panel = NSSavePanel()
-                panel.title = tr("导出持仓 Excel 工作簿", "Export Portfolio Workbook")
-                if let xlsxType = UTType(filenameExtension: "xlsx") {
-                    panel.allowedContentTypes = [xlsxType]
+                guard let url = await chooseWorkbookDestination(
+                    title: tr("导出持仓 Excel 工作簿", "Export Portfolio Workbook"),
+                    suggestedName: suggestedName, window: hostWindow()
+                ) else {
+                    _ = try? await feed.portfolioCall("portfolio_discard_export", value: frozenID)
+                    exporting = false
+                    return
                 }
-                panel.nameFieldStringValue = suggestedName
-                panel.canCreateDirectories = true
-                let handleSave: (NSApplication.ModalResponse) -> Void = { response in
-                    guard response == .OK, let url = panel.url else {
-                        exporting = false
-                        Task { _ = try? await feed.portfolioCall("portfolio_discard_export", value: frozenID) }
-                        return
-                    }
-                    Task {
-                        do {
-                            let writeRep = try await feed.portfolioCall("portfolio_write_export", payload: [
-                                "snapshotId": frozenID,
-                                "path": url.path
-                            ])
-                            exporting = false
-                            if writeRep.ok {
-                                exportedFileURL = url
-                                bannerMessage = tr("已导出 Excel: ", "Exported Excel: ") + url.lastPathComponent
-                            } else {
-                                bannerError = writeRep.error ?? tr("导出 Excel 失败", "Excel export failed")
-                            }
-                        } catch {
-                            exporting = false
-                            bannerError = error.localizedDescription
-                        }
-                    }
-                }
-                if let win = hostWindow() {
-                    panel.beginSheetModal(for: win, completionHandler: handleSave)
+                let rep = try await feed.portfolioCall("portfolio_write_export", payload: [
+                    "snapshotId": frozenID, "path": url.path
+                ])
+                exporting = false
+                if rep.ok {
+                    exportedFileURL = url
+                    bannerMessage = tr("已导出 Excel: ", "Exported Excel: ") + url.lastPathComponent
                 } else {
-                    handleSave(panel.runModal())
+                    bannerError = rep.error ?? tr("导出 Excel 失败", "Excel export failed")
                 }
             } catch {
                 exporting = false

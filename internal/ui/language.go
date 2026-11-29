@@ -49,6 +49,57 @@ func groupLabel(language string, group market.GroupSpec) string {
 	}
 }
 
+func groupShortLabel(language string, group market.GroupSpec) string {
+	en := locale.Normalize(language) == locale.English
+	switch group.ID {
+	case market.GroupVOOQQQ:
+		return "VOO/QQQ"
+	case market.GroupSOXXSMH:
+		return "SOXX/SMH"
+	case market.GroupTop2US:
+		if len(group.Symbols) == 2 {
+			return strings.Join(group.Symbols, "/")
+		}
+		if en {
+			return "US Top2"
+		}
+		return "美股前二"
+	case market.GroupGoldOil:
+		if en {
+			return "GC/BZ"
+		}
+		return "黄金/布油"
+	case market.GroupCNIndices:
+		if en {
+			return "SSE/ChiNext"
+		}
+		return "上证/创指"
+	case market.GroupHKIndices:
+		if en {
+			return "HSI/HSTECH"
+		}
+		return "恒指/恒科"
+	case market.GroupAsiaIndices:
+		if en {
+			return "N225/KOSPI"
+		}
+		return "日经/韩指"
+	case market.GroupEUIndices:
+		return "CAC40/DAX"
+	case market.GroupETF159632159655:
+		return "159632/159655"
+	case market.GroupUSIndices:
+		return "NDX/SPX"
+	case market.GroupCNComposite:
+		if en {
+			return "SSE/SZSE"
+		}
+		return "上证/深证"
+	default:
+		return strings.ReplaceAll(strings.TrimSpace(group.MenuLabel), " / ", "/")
+	}
+}
+
 func quoteName(language string, view market.View) string {
 	if locale.Normalize(language) == locale.English {
 		if name := englishNames[view.Symbol]; name != "" {
