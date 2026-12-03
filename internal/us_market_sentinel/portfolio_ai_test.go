@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hrthas-king/Samuel/internal/market"
+	"github.com/hrthas-king/Samuel/internal/portfolio"
 )
 
 func TestBuildRatesInflationSummaryAndPortfolioAIValidation(t *testing.T) {
@@ -53,6 +54,7 @@ func TestBuildRatesInflationSummaryAndPortfolioAIValidation(t *testing.T) {
 		OverallHealthRating: "集中偏重",
 		Confidence:          "medium",
 		ExecutiveSummary:    "组合以科技成长资产为主，当前在手浮亏叠加前期已实现清仓亏损导致整体回撤较深，但宏观恐慌回落后赔率正在改善。",
+		TodayAnalysis:       "当日主要拖累来自宽基 ETF，场外代理估值带来一定正向贡献。",
 		PortfolioDiagnosis: PortfolioDiagnosisSection{
 			AllocationSummary:    "股票与QDII仓位占主体，现金留存约15%。",
 			PnLAndCostAnalysis:   "总投入33.5万，总资产27.7万，清仓亏损与浮亏各占一半。",
@@ -115,5 +117,41 @@ func TestBuildRatesInflationSummaryAndPortfolioAIValidation(t *testing.T) {
 	}
 	if len(fallbackRes.VerifiedNews) != 1 || fallbackRes.VerifiedNews[0].URL != "https://example.org/news" {
 		t.Fatalf("expected verified HTTPS news reference, got %+v", fallbackRes.VerifiedNews)
+	}
+}
+
+func TestPortfolioAITodayUsesCalendarReturnAndPreservesMissingData(t *testing.T) {
+	snap := portfolio.ValuationSnapshot{
+		ValuedAt: "2026-12-01 14:41:54 +00:00",
+		Performance: &portfolio.PortfolioPerformance{Daily: []portfolio.PerformancePoint{{
+			EndDate: "2026-12-01", ValuedAt: "2026-12-01 22:41:54 +08:00",
+			PeriodStartAt: "2026-12-01 00:00:00 +08:00", PeriodOpeningSource: "midnight",
+			OpeningAssetsCNY: number(100000), ClosingAssetsCNY: number(103000),
+			ExternalInflowCNY: 3500, PeriodPnLCNY: number(-500), PeriodReturnPct: number(-0.5),
+			PeriodMethod: portfolio.MethodDietz, CumPnLCNY: number(900), Quality: portfolio.QualityEstimate,
+		}}},
+	}
+	attribution := &portfolio.DailyAttribution{Positions: []portfolio.DailyPositionContribution{
+		{Name: "ETF A", PnLCNY: -600},
+		{Name: "基金 B", PnLCNY: 100, Estimated: true},
+	}}
+	today := summarizeToday(snap, attribution)
+	if today.Date != "2026-12-01" || *today.PnLCNY != -500 || *today.ReturnPct != -0.5 ||
+		*today.NetInflowCNY != 3500 || today.ReturnMethod != portfolio.MethodDietz || today.Attribution == nil {
+		t.Fatalf("wrong daily scope: %+v", today)
+	}
+	result := analyzePortfolioAI(context.Background(), PortfolioAIInput{Today: today}, nil, "", nil)
+	if result.Today != today || !strings.Contains(result.TodayAnalysis, "ETF A") || !strings.Contains(result.TodayAnalysis, "估算") {
+		t.Fatalf("daily data was lost in the fallback: %+v", result)
+	}
+	msgs, err := portfolioAIMessages(PortfolioAIInput{Today: today}, "")
+	if err != nil || !strings.Contains(msgs[2].Content, `"pnl_cny":-500`) {
+		t.Fatalf("today's measured P&L was not sent to the model: %v", err)
+	}
+
+	snap.Performance.Daily[0].PeriodStartAt = "2026-12-01 09:59:00 +08:00"
+	if got := summarizeToday(snap, attribution); got.PnLCNY != nil || got.ReturnPct != nil ||
+		got.Attribution != nil || got.Quality != portfolio.QualityPending {
+		t.Fatalf("a tracking anchor must not be reported as calendar-day data: %+v", got)
 	}
 }

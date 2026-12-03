@@ -1,14 +1,14 @@
-# Samuel for macOS
+# Samuel Finance for macOS
 
-Samuel 在 Mac 菜单栏显示网络状态和两只标的的涨跌幅。点击行情条可查看分时图、盘口和资讯，也可从顶部进入「持仓」管理多账户资产与 AI 总结，进入「记账」管理独立生活收支与预算，或从「宏观」打开美股宏观情绪面板。
+Samuel Finance 在 Mac 菜单栏显示网络状态和两只标的的涨跌幅。点击行情条可查看分时图、盘口和资讯，也可从顶部进入「持仓」管理多账户资产、收益曲线与 AI 总结，进入「记账」管理独立生活收支与预算，或从「宏观」打开美股宏观情绪面板。
 
 ## 下载与升级
 
-**1.5.1** 适用于 **macOS 13 或更新版本**。Apple Silicon 和 Intel Mac 共用一个安装包。
+**1.0.0** 适用于 **macOS 13 或更新版本**。Apple Silicon 和 Intel Mac 共用一个安装包。
 
-1. 在 [macOS 1.5.1 发布页](https://github.com/hrthas-king/Samuel_MacOs/releases/tag/macos-v1.5.1)（或 [Releases 最新版本](https://github.com/hrthas-king/Samuel_MacOs/releases/latest)）下载 `Samuel-1.5.1-macos-universal.zip`。
-2. 如果 Samuel 正在运行，点击菜单栏行情条，在齿轮菜单中选「退出 Samuel」。
-3. 解压 ZIP，将 `Samuel.app` 拖到 Finder 的「应用程序」。升级时在 Finder 提示中选择替换，然后打开 Samuel。
+1. 在 [Releases](https://github.com/hrthas-king/Samuel_MacOs/releases)下载 `Samuel-Finance-1.0.0-macos-universal.zip`。
+2. 在菜单栏行情条的齿轮菜单中退出正在运行的 Samuel 或 Samuel Finance。
+3. 解压 ZIP，将 `Samuel Finance.app` 拖到 Finder 的「应用程序」并打开。升级后可以继续使用现有的账本、设置和收益历史。
 
 发布包采用临时签名（ad hoc），Apple 公证状态可在发布页核对。压缩包校验值见同页的 `SHA256SUMS-macos.txt`。下载两个文件后，可在终端进入所在目录运行 `shasum -a 256 -c SHA256SUMS-macos.txt`。
 
@@ -17,9 +17,11 @@ Samuel 在 Mac 菜单栏显示网络状态和两只标的的涨跌幅。点击�
 - 点击菜单栏打开面板，从顶部选择行情分组（收起时显示如 `VOO/QQQ`、`CAC40/DAX` 等缩写，展开保留完整分组说明）。美股和欧洲指数使用 Yahoo Finance，中国内地、香港、日韩和商品组合使用腾讯行情。
 - 点击任一标的查看分时。悬停显示具体时刻、价格和涨跌幅，单击固定。分时图按北京时间 10:00 至次日 09:00 绘制，报价时间按交易所时区显示。
 - 点击圆箭头请求刷新。齿轮里可调整刷新间隔、界面语言、主题外观（跟随系统 / 浅色 / 深色）、涨跌配色和自定义组合，也可启用「登录时启动」。
-- 「持仓」打开独立可缩放窗口，支持多账户持仓账本、`清仓亏损`/`总亏损` 汇总、场外基金 `QQQ` 等 24×5 基准跟踪、安全删除持仓、Excel 导出以及一键「AI 总结」（结合持仓敞口、宏观利率通胀、VIX/CNN 情绪与各标的近期资讯生成研判）。
+- 「持仓」打开独立可缩放窗口，可查看多账户持仓、收益曲线、场外基金基准估值与 AI 总结。收益曲线支持今日分时与历史区间，并提供收益率、收益额、总资产三种指标。持仓表底部可查看按北京时间计算的今日账户收益。
 - 「记账」打开独立人民币生活账本窗口（与持仓窗口可同时使用，断网亦可用）：支持手填期初余额（含补录前移基准日）、一级/二级分类（内置常用餐饮/交通/住房/工资等子类并可自定义扩展与归档）、按月总预算与 80%/100%/超支/零预算精确预警、每日筛选小计、自然日/自然月收支与期末现金图表及一/二级支出与收入明细汇总（容纳负结余），以及锁定快照后导出「流水 / 月度预算 / 收支与现金汇总」Excel（`.xlsx`）。
 - 「宏观」提供风险温度、VIX 和 CNN 恐惧与贪婪指数，以及历史信号回填、进度查看与模型列表刷新。配置方式见 [美股宏观功能说明](../README.md#美股宏观情绪与择时)。
+
+在收益率图选择「账户累计」，可与「总亏损」卡片的账户收益率直接对照。「建档以来」和「区间收益」采用时间加权收益率，缺少出入金时点估值时采用 Modified Dietz 并标示估算。当前版本可在菜单栏的齿轮设置、菜单栏悬停提示和持仓窗口标题查看。
 
 ## 行情更新与故障排查
 
@@ -40,9 +42,9 @@ Samuel 在 Mac 菜单栏显示网络状态和两只标的的涨跌幅。点击�
 
 ```sh
 go test ./...
-bash scripts/build-macos.sh 1.5.1
+bash scripts/build-macos.sh 1.0.0
 ```
 
-通用安装包输出到 `dist/Samuel-1.5.1-macos-universal.zip`。应用设置（`config.json`）、持仓账本（`portfolio.json`）、记账账本（`bookkeeping.json`）与宏观/AI 总结快照保存在 `~/Library/Application Support/Samuel/`。
+通用安装包输出到 `dist/Samuel-Finance-1.0.0-macos-universal.zip`。应用设置（`config.json`）、持仓账本（`portfolio.json`）、持仓收益历史（`portfolio_history.json`）、记账账本（`bookkeeping.json`）与宏观/AI 总结快照保存在 `~/Library/Application Support/Samuel/`。
 
-[更新记录](../docs/CHANGELOG.md#macos-151) · [发布说明](../docs/releases/macos-v1.5.1.md) · [项目首页](../README.md)
+[更新记录](../docs/CHANGELOG.md#samuel-finance-100) · [发布说明](../docs/releases/macos-v1.0.0.md) · [项目首页](../README.md)

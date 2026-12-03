@@ -37,7 +37,7 @@ struct Panel: View {
                     Button("我的持仓 / Portfolio", action: openPortfolio)
                     Button("记账 / Bookkeeping", action: openBookkeeping)
                     Button("美股宏观 / Macro Sentinel") { showingSentinel = true }
-                    Button("退出 Samuel / Quit Samuel", action: quit)
+                    Button("退出 \(SamuelVersion.name) / Quit \(SamuelVersion.name)", action: quit)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -237,7 +237,8 @@ struct Panel: View {
                     }
                 }
                 Spacer(minLength: 0)
-                Button(state.tr("退出 Samuel", "Quit Samuel"), action: quit)
+                Text(SamuelVersion.display).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Button(state.tr("退出 \(SamuelVersion.name)", "Quit \(SamuelVersion.name)"), action: quit)
             }
         }
         .controlSize(.small)

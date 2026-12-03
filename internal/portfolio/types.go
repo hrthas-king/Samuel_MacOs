@@ -193,6 +193,8 @@ type QuoteInput struct {
 	Symbol        string
 	Name          string
 	Price         float64
+	PreviousClose float64 // Source-provided previous close for mainland securities
+	ChangeBase    float64 // Reference for the displayed quote's price change
 	ChangePercent float64
 	Currency      string
 	TradeTime     int64
@@ -219,21 +221,23 @@ type FXInput struct {
 
 // ValuationSnapshot is the immutable evaluated view shared by UI and Excel export.
 type ValuationSnapshot struct {
-	SnapshotID     string             `json:"snapshotId"`
-	Revision       int64              `json:"revision"`
-	ValuedAt       string             `json:"valuedAt"`
-	BaseCurrency   string             `json:"baseCurrency"`
-	IsEmpty        bool               `json:"isEmpty"`
-	LoadError      string             `json:"loadError,omitempty"`
-	QuoteError     string             `json:"quoteError,omitempty"`
-	FX             *FXSnapshot        `json:"fx,omitempty"`
-	Summary        SummarySnapshot    `json:"summary"`
-	Accounts       []AccountSnapshot  `json:"accounts"`
-	Positions      []PositionSnapshot `json:"positions"`
-	CashRows       []CashRowSnapshot  `json:"cashRows"`
-	Transactions   []TransactionView  `json:"transactions,omitempty"`
-	MissingReasons []string           `json:"missingReasons,omitempty"`
-	ValuationTags  []string           `json:"valuationTags,omitempty"`
+	SnapshotID     string                `json:"snapshotId"`
+	Revision       int64                 `json:"revision"`
+	ValuedAt       string                `json:"valuedAt"`
+	BaseCurrency   string                `json:"baseCurrency"`
+	IsEmpty        bool                  `json:"isEmpty"`
+	LoadError      string                `json:"loadError,omitempty"`
+	HistoryError   string                `json:"historyError,omitempty"`
+	QuoteError     string                `json:"quoteError,omitempty"`
+	FX             *FXSnapshot           `json:"fx,omitempty"`
+	Summary        SummarySnapshot       `json:"summary"`
+	Accounts       []AccountSnapshot     `json:"accounts"`
+	Positions      []PositionSnapshot    `json:"positions"`
+	CashRows       []CashRowSnapshot     `json:"cashRows"`
+	Transactions   []TransactionView     `json:"transactions,omitempty"`
+	MissingReasons []string              `json:"missingReasons,omitempty"`
+	ValuationTags  []string              `json:"valuationTags,omitempty"`
+	Performance    *PortfolioPerformance `json:"performance,omitempty"`
 }
 
 type FXSnapshot struct {
@@ -268,6 +272,7 @@ type SummarySnapshot struct {
 	UnrealizedPnLCNY        *float64 `json:"unrealizedPnlCny,omitempty"`
 	ValuedUnrealizedPnLCNY  float64  `json:"valuedUnrealizedPnlCny"`
 	UnrealizedReturnPct     *float64 `json:"unrealizedReturnPct,omitempty"`
+	DailyUnrealizedCNY      *float64 `json:"dailyUnrealizedCny,omitempty"`
 	ClosedLossPending       bool     `json:"closedLossPending"`
 	ClosedLossCNY           *float64 `json:"closedLossCny,omitempty"`
 	TotalLossPending        bool     `json:"totalLossPending"`
@@ -336,6 +341,7 @@ type PositionSnapshot struct {
 	UnrealizedOrig       *float64      `json:"unrealizedOrig,omitempty"`
 	UnrealizedCNY        *float64      `json:"unrealizedCny,omitempty"`
 	UnrealizedPct        *float64      `json:"unrealizedPct,omitempty"`
+	DailyUnrealizedCNY   *float64      `json:"dailyUnrealizedCny,omitempty"`
 	ValuationMode        ValuationMode `json:"valuationMode"`
 	ValuationLabel       string        `json:"valuationLabel"`
 	ValuedAt             string        `json:"valuedAt,omitempty"`

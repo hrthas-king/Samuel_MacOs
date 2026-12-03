@@ -32,6 +32,19 @@ func TestYahooIntradayFiltersPointsAndRetainsTradingDay(t *testing.T) {
 	}
 }
 
+func TestYahooMidnightBasisUsesOnlyCompletedBars(t *testing.T) {
+	midnight := time.Unix(1796054400, 0)
+	before := midnight.Add(-2 * time.Minute).Unix()
+	crossing := midnight.Add(-time.Minute).Unix()
+	bars := []IntradayPoint{{Time: before, Price: 100}, {Time: crossing, Price: 101}, {Time: midnight.Unix(), Price: 102}}
+	if got, ok := lastCompleteYahooBar(bars, midnight); !ok || got.Price != 100 || got.Time != midnight.Unix() {
+		t.Fatalf("want the 23:58–00:00 bar, got %+v (%t)", got, ok)
+	}
+	if got, ok := lastCompleteYahooBar(bars[1:], midnight); ok {
+		t.Fatalf("accepted a bar that closed after midnight: %+v", got)
+	}
+}
+
 func TestIntradayQuoteSessionAndProviderRouting(t *testing.T) {
 	// Early close: a verified 13:00 close starts this day's post-market.
 	after := time.Date(2026, 11, 27, 13, 12, 0, 0, newYorkZone)

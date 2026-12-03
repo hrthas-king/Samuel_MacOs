@@ -100,6 +100,7 @@ struct SummarySnapshot: Decodable {
     let unrealizedPnlCny: Double?
     let valuedUnrealizedPnlCny: Double
     let unrealizedReturnPct: Double?
+    let dailyUnrealizedCny: Double?
     let closedLossPending: Bool?
     let closedLossCny: Double?
     let totalLossPending: Bool?
@@ -169,6 +170,7 @@ struct PositionSnapshot: Decodable, Identifiable {
     let unrealizedOrig: Double?
     let unrealizedCny: Double?
     let unrealizedPct: Double?
+    let dailyUnrealizedCny: Double?
     let valuationMode: String
     let valuationLabel: String
     let valuedAt: String?
@@ -233,6 +235,7 @@ struct PortfolioSnapshot: Decodable {
     let baseCurrency: String
     let isEmpty: Bool
     let loadError: String?
+    let historyError: String?
     let quoteError: String?
     let fx: FXSnapshot?
     let summary: SummarySnapshot
@@ -242,6 +245,7 @@ struct PortfolioSnapshot: Decodable {
     let transactions: [TransactionView]?
     let missingReasons: [String]?
     let valuationTags: [String]?
+    let performance: PortfolioPerformance?
 }
 
 struct MutationPreview: Decodable {
@@ -319,6 +323,7 @@ struct PortfolioReply: Decodable {
     let ok: Bool
     let error: String?
     let snapshot: PortfolioSnapshot?
+    let performance: PortfolioPerformance?
     let txView: TransactionView?
     let txPreview: MutationPreview?
     let importPreview: ImportPreview?

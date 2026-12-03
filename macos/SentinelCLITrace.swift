@@ -15,7 +15,7 @@ struct SentinelCLITrace {
         do {
             let title = label.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
                 .map(String.init).joined()
-            try "Samuel · \(title)\n正在读取宏观数据… / Reading macro data…\n"
+            try "\(SamuelVersion.name) · \(title)\n正在读取宏观数据… / Reading macro data…\n"
                 .write(to: output, atomically: true, encoding: .utf8)
             try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: output.path)
             try Self.viewer.write(to: command, atomically: true, encoding: .utf8)

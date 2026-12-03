@@ -62,6 +62,7 @@ type PortfolioHoldingSummary struct {
 	LatestPrice     *float64 `json:"latest_price,omitempty"`
 	QuoteChangePct  *float64 `json:"quote_change_pct,omitempty"`
 	QuoteSession    string   `json:"quote_session,omitempty"`
+	QuoteTime       string   `json:"quote_time,omitempty"`
 	CostCNY         *float64 `json:"cost_cny,omitempty"`
 	CostSource      string   `json:"cost_source_label"`
 	MarketValueCNY  *float64 `json:"market_value_cny,omitempty"`
@@ -100,6 +101,7 @@ type PortfolioDossierSummary struct {
 
 type PortfolioAIInput struct {
 	AsOf            string                   `json:"as_of"`
+	Today           *PortfolioAIToday        `json:"today,omitempty"`
 	Portfolio       PortfolioDossierSummary  `json:"portfolio"`
 	Market          MarketData               `json:"us_market_and_fear"`
 	MainlandIndices map[string]Measures      `json:"cn_market_indices,omitempty"`
@@ -109,6 +111,21 @@ type PortfolioAIInput struct {
 	Events          []Event                  `json:"upcoming_macro_calendar_72h,omitempty"`
 	Holdings        []market.HoldingResearch `json:"holding_research"`
 	Warnings        []string                 `json:"data_warnings,omitempty"`
+}
+
+type PortfolioAIToday struct {
+	Date             string                      `json:"date"`
+	ValuedAt         string                      `json:"valued_at,omitempty"`
+	OpeningAt        string                      `json:"opening_at,omitempty"`
+	OpeningBasis     string                      `json:"opening_basis,omitempty"`
+	Quality          portfolio.ValuationQuality  `json:"quality"`
+	ReturnMethod     portfolio.ReturnMethod      `json:"return_method,omitempty"`
+	OpeningAssetsCNY *float64                    `json:"opening_assets_cny,omitempty"`
+	ClosingAssetsCNY *float64                    `json:"closing_assets_cny,omitempty"`
+	NetInflowCNY     *float64                    `json:"net_inflow_cny,omitempty"`
+	PnLCNY           *float64                    `json:"pnl_cny,omitempty"`
+	ReturnPct        *float64                    `json:"return_pct,omitempty"`
+	Attribution      *portfolio.DailyAttribution `json:"attribution,omitempty"`
 }
 
 type PortfolioDiagnosisSection struct {
@@ -146,6 +163,7 @@ type PortfolioAIReport struct {
 	OverallHealthRating string                    `json:"overall_health_rating"`
 	Confidence          string                    `json:"confidence"`
 	ExecutiveSummary    string                    `json:"executive_summary"`
+	TodayAnalysis       string                    `json:"today_analysis,omitempty"`
 	PortfolioDiagnosis  PortfolioDiagnosisSection `json:"portfolio_diagnosis"`
 	MacroEnvironment    MacroEnvironmentSection   `json:"macro_environment"`
 	HoldingAnalyses     []HoldingAIAnalysis       `json:"holding_analyses"`
@@ -185,6 +203,7 @@ type PortfolioAIResult struct {
 	AnalysisMode    string                   `json:"analysis_mode"`
 	ModelLabel      string                   `json:"model_label,omitempty"`
 	GeneratedAt     string                   `json:"generated_at"`
+	Today           *PortfolioAIToday        `json:"today,omitempty"`
 	PortfolioTotals *PortfolioDossierSummary `json:"portfolio_totals,omitempty"`
 	MacroBar        PortfolioAIMacroBar      `json:"macro_bar"`
 	HoldingMetrics  []market.HoldingResearch `json:"holding_metrics,omitempty"`
@@ -325,6 +344,7 @@ func summarizePortfolioSnapshot(snap portfolio.ValuationSnapshot) PortfolioDossi
 			LatestPrice:     p.LatestPrice,
 			QuoteChangePct:  p.QuoteChangePct,
 			QuoteSession:    p.QuoteSession,
+			QuoteTime:       p.QuoteTime,
 			CostCNY:         p.CostCNY,
 			CostSource:      p.CostSourceLabel,
 			MarketValueCNY:  p.MarketValueCNY,
@@ -337,10 +357,10 @@ func summarizePortfolioSnapshot(snap portfolio.ValuationSnapshot) PortfolioDossi
 	return out
 }
 
-func evaluateCurrentPortfolio(ctx context.Context) (portfolio.ValuationSnapshot, map[string]market.SymbolResult, []string) {
+func evaluateCurrentPortfolio(ctx context.Context) (portfolio.ValuationSnapshot, *PortfolioAIToday, map[string]market.SymbolResult, []string) {
 	svc := portfolio.NewService("")
 	if loadErr := svc.LoadError(); loadErr != "" {
-		return portfolio.ValuationSnapshot{LoadError: loadErr, IsEmpty: true}, nil, []string{loadErr}
+		return portfolio.ValuationSnapshot{LoadError: loadErr, IsEmpty: true}, nil, nil, []string{loadErr}
 	}
 	client := market.NewMenuClient()
 	defer client.Close()
@@ -371,29 +391,7 @@ func evaluateCurrentPortfolio(ctx context.Context) (portfolio.ValuationSnapshot,
 				}
 				continue
 			}
-			q := res.Quote
-			st := portfolio.QuoteFresh
-			if q.DelaySeconds > 0 || q.Reference {
-				st = portfolio.QuoteDelayed
-			} else if q.State == market.StateClosed {
-				st = portfolio.QuoteClosedValid
-			}
-			quotes[sym] = portfolio.QuoteInput{
-				Symbol:        sym,
-				Name:          q.DisplayName(),
-				Price:         q.Price,
-				ChangePercent: q.ChangePercent,
-				Currency:      q.Currency,
-				TradeTime:     q.TradeTime,
-				ReceivedAt:    time.Now().Unix(),
-				SessionState:  q.State,
-				SessionLabel:  q.SessionText(),
-				Source:        q.QuoteSource,
-				Decimals:      market.PriceDecimals(sym),
-				Status:        st,
-				DelaySeconds:  q.DelaySeconds,
-				IsReference:   q.Reference,
-			}
+			quotes[sym] = portfolio.QuoteInputFromMarket(*res.Quote, time.Now())
 		}
 	}
 
@@ -416,11 +414,42 @@ func evaluateCurrentPortfolio(ctx context.Context) (portfolio.ValuationSnapshot,
 		}
 	}
 
-	snap := svc.Snapshot(quotes, fxIn, quoteErr)
-	return snap, batch, warnings
+	snap, attribution := svc.AnalysisSnapshot(quotes, fxIn, quoteErr)
+	return snap, summarizeToday(snap, attribution), batch, warnings
 }
 
-func collectPortfolioAIDossier(ctx context.Context, f Fetcher, snap portfolio.ValuationSnapshot, batch map[string]market.SymbolResult, evalWarnings []string, progress *cliProgress) PortfolioAIInput {
+func summarizeToday(snap portfolio.ValuationSnapshot, attribution *portfolio.DailyAttribution) *PortfolioAIToday {
+	at, err := portfolio.ParseTimeFlexible(snap.ValuedAt)
+	if err != nil {
+		return nil
+	}
+	date := portfolio.ToBeijingDate(at)
+	today := &PortfolioAIToday{Date: date, Quality: portfolio.QualityPending}
+	if snap.Performance == nil || len(snap.Performance.Daily) == 0 {
+		return today
+	}
+	point := snap.Performance.Daily[len(snap.Performance.Daily)-1]
+	if point.EndDate != date || point.ClosingAssetsCNY == nil || point.Quality == portfolio.QualityPending {
+		return today
+	}
+	today.ValuedAt, today.ClosingAssetsCNY = point.ValuedAt, point.ClosingAssetsCNY
+	today.NetInflowCNY = &point.ExternalInflowCNY
+	today.OpeningBasis = point.PeriodOpeningSource
+	// An intraday tracking anchor can appear in older history; only a
+	// calendar-day opening supplies the report's "today" return.
+	midnight, _ := portfolio.ParseBeijingDate(date)
+	open, err := portfolio.ParseTimeFlexible(point.PeriodStartAt)
+	if err != nil || !open.Equal(midnight) || point.PeriodPnLCNY == nil {
+		return today
+	}
+	today.OpeningAt, today.OpeningAssetsCNY = point.PeriodStartAt, point.OpeningAssetsCNY
+	today.PnLCNY, today.ReturnPct = point.PeriodPnLCNY, point.PeriodReturnPct
+	today.ReturnMethod, today.Quality = point.PeriodMethod, point.Quality
+	today.Attribution = attribution
+	return today
+}
+
+func collectPortfolioAIDossier(ctx context.Context, f Fetcher, snap portfolio.ValuationSnapshot, today *PortfolioAIToday, batch map[string]market.SymbolResult, evalWarnings []string, progress *cliProgress) PortfolioAIInput {
 	progress.line("正在抓取宏观利率、通胀、恐慌指数与持仓基本面新闻… / Collecting macro, rates, inflation, fear & holding research…")
 	type catRes struct {
 		h []Headline
@@ -502,6 +531,7 @@ func collectPortfolioAIDossier(ctx context.Context, f Fetcher, snap portfolio.Va
 
 	return PortfolioAIInput{
 		AsOf:            f.Now.In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04"),
+		Today:           today,
 		Portfolio:       summarizePortfolioSnapshot(snap),
 		Market:          mkt,
 		MainlandIndices: cnIndices,
@@ -549,7 +579,7 @@ func extractJSONObject(raw []byte) []byte {
 func decodePortfolioAIReport(raw []byte) (PortfolioAIReport, error) {
 	var r PortfolioAIReport
 	clean := extractJSONObject(raw)
-	const topKeys = `as_of overall_health_rating confidence executive_summary portfolio_diagnosis macro_environment holding_analyses future_outlook missing_data_warnings`
+	const topKeys = `as_of overall_health_rating confidence executive_summary today_analysis portfolio_diagnosis macro_environment holding_analyses future_outlook missing_data_warnings`
 	root, err := required(clean, topKeys)
 	if err != nil {
 		return r, err
@@ -572,6 +602,7 @@ func decodePortfolioAIReport(raw []byte) (PortfolioAIReport, error) {
 		return r, fmt.Errorf("无效 confidence: %q", r.Confidence)
 	}
 	if strings.TrimSpace(r.OverallHealthRating) == "" || strings.TrimSpace(r.ExecutiveSummary) == "" ||
+		strings.TrimSpace(r.TodayAnalysis) == "" ||
 		strings.TrimSpace(r.PortfolioDiagnosis.AllocationSummary) == "" || strings.TrimSpace(r.PortfolioDiagnosis.PnLAndCostAnalysis) == "" ||
 		strings.TrimSpace(r.MacroEnvironment.MarketTrendSummary) == "" || strings.TrimSpace(r.MacroEnvironment.FearAndSentimentSummary) == "" ||
 		strings.TrimSpace(r.MacroEnvironment.RatesInflationSummary) == "" ||
@@ -700,6 +731,7 @@ func quantPortfolioFallbackReport(in PortfolioAIInput) PortfolioAIReport {
 		OverallHealthRating: "承压防御",
 		Confidence:          "low",
 		ExecutiveSummary:    fmt.Sprintf("当前处于纯量化数据摘要模式：总投入 %s，当前总资产 %s，现金 %s，在手浮盈亏 %s，清仓亏损 %s，总亏损 %s。建议在设置中确认 AI 模型可用后重新运行，以生成完整的持仓归因、财报新闻解读及展望。", netTxt, totTxt, cashTxt, pnlTxt, closedTxt, totalLossTxt),
+		TodayAnalysis:       quantitativeToday(in.Today),
 		PortfolioDiagnosis: PortfolioDiagnosisSection{
 			AllocationSummary:    fmt.Sprintf("当前总资产 %s，现金余额 %s，共持有 %d 项持仓。", totTxt, cashTxt, len(p.Holdings)),
 			PnLAndCostAnalysis:   fmt.Sprintf("总投入 %s，在手浮盈亏 %s，已实现清仓亏损 %s，总亏损 %s。", netTxt, pnlTxt, closedTxt, totalLossTxt),
@@ -719,6 +751,35 @@ func quantPortfolioFallbackReport(in PortfolioAIInput) PortfolioAIReport {
 		},
 		MissingDataWarnings: in.Warnings,
 	}
+}
+
+func quantitativeToday(today *PortfolioAIToday) string {
+	if today == nil || today.PnLCNY == nil {
+		return "当日的期初或最新估值待补，组合盈亏与标的贡献暂不可计算。"
+	}
+	if today.Attribution == nil {
+		return "当日组合盈亏已计算，标的贡献明细待补。"
+	}
+	var descriptions []string
+	for _, side := range []struct {
+		label string
+		sign  float64
+	}{{"最大拖累", -1}, {"最大正向贡献", 1}} {
+		for _, p := range today.Attribution.Positions {
+			if p.PnLCNY*side.sign > 0 {
+				mark := ""
+				if p.Estimated {
+					mark = "（估算）"
+				}
+				descriptions = append(descriptions, fmt.Sprintf("%s来自 %s，%+.2f 元%s。", side.label, p.Name, p.PnLCNY, mark))
+				break
+			}
+		}
+	}
+	if len(descriptions) == 0 {
+		return "当前标的归因未出现非零盈亏贡献。"
+	}
+	return strings.Join(descriptions, "")
 }
 
 func firstNonEmptyPortfolio(a, b string) string {
@@ -864,6 +925,7 @@ func analyzePortfolioAI(ctx context.Context, in PortfolioAIInput, model Model, m
 		AnalysisMode:      mode,
 		ModelLabel:        modelLabel,
 		GeneratedAt:       time.Now().In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04:05 +08:00"),
+		Today:             in.Today,
 		PortfolioTotals:   &pCopy,
 		MacroBar:          buildPortfolioAIMacroBar(in),
 		HoldingMetrics:    in.Holdings,
@@ -937,14 +999,14 @@ func portfolioAICommand(ctx context.Context, dir string, args []string, stdout, 
 	}
 
 	progress.line("正在读取实时持仓账本并同步报价… / Loading live portfolio snapshot…")
-	snap, batch, evalWarn := evaluateCurrentPortfolio(ctx)
+	snap, today, batch, evalWarn := evaluateCurrentPortfolio(ctx)
 	if snap.LoadError != "" {
 		return errors.New(snap.LoadError)
 	}
 	if snap.IsEmpty {
 		return errors.New("当前持仓账本为空，请先导入或录入持仓后再执行 AI 分析")
 	}
-	in := collectPortfolioAIDossier(ctx, f, snap, batch, evalWarn, progress)
+	in := collectPortfolioAIDossier(ctx, f, snap, today, batch, evalWarn, progress)
 	res := analyzePortfolioAI(ctx, in, model, label, progress)
 	saveErr := atomicJSON(reportPath, res)
 	if saveErr == nil {

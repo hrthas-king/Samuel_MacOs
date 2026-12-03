@@ -55,7 +55,7 @@ struct SentinelSettingsView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(tr("FRED 免费密钥", "FRED API key")).font(.headline)
                     secretField("FRED_API_KEY", $fred, stored: values.hasFREDKey, clear: $clearFred)
-                    Text(tr("留空会自动读取 FRED 公开 CSV。", "With no key, Samuel uses FRED’s public CSV.")).font(.caption).foregroundStyle(.secondary)
+                    Text(tr("留空会自动读取 FRED 公开 CSV。", "With no key, \(SamuelVersion.name) uses FRED’s public CSV.")).font(.caption).foregroundStyle(.secondary)
                     Divider()
                     Picker(tr("研判方式", "Analysis backend"), selection: $values.backend) {
                         Text(tr("API（OpenAI 兼容）", "API (OpenAI-compatible)")).tag("api")

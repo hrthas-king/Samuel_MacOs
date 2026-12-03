@@ -199,7 +199,7 @@ final class SentinelStore: ObservableObject {
                 }
             } catch {
                 if !Task.isCancelled {
-                    traceEnd = "研判未完成，请查看 Samuel / Analysis did not finish"
+                    traceEnd = "研判未完成，请查看 \(SamuelVersion.name) / Analysis did not finish"
                     self.failure = .helper(error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines))
                 }
             }

@@ -29,17 +29,18 @@ type lookupResponse struct {
 }
 
 type portfolioReplyBody struct {
-	ReqID         string                       `json:"reqId"`
-	Action        string                       `json:"action"`
-	OK            bool                         `json:"ok"`
-	Error         string                       `json:"error,omitempty"`
-	Snapshot      *portfolio.ValuationSnapshot `json:"snapshot,omitempty"`
-	TxView        *portfolio.TransactionView   `json:"txView,omitempty"`
-	TxPreview     *portfolio.MutationPreview   `json:"txPreview,omitempty"`
-	ImportPreview *portfolio.ImportPreview     `json:"importPreview,omitempty"`
-	Lookup        *lookupResponse              `json:"lookup,omitempty"`
-	ExportPath    string                       `json:"exportPath,omitempty"`
-	BackupPath    string                       `json:"backupPath,omitempty"`
+	ReqID         string                          `json:"reqId"`
+	Action        string                          `json:"action"`
+	OK            bool                            `json:"ok"`
+	Error         string                          `json:"error,omitempty"`
+	Snapshot      *portfolio.ValuationSnapshot    `json:"snapshot,omitempty"`
+	Performance   *portfolio.PortfolioPerformance `json:"performance,omitempty"`
+	TxView        *portfolio.TransactionView      `json:"txView,omitempty"`
+	TxPreview     *portfolio.MutationPreview      `json:"txPreview,omitempty"`
+	ImportPreview *portfolio.ImportPreview        `json:"importPreview,omitempty"`
+	Lookup        *lookupResponse                 `json:"lookup,omitempty"`
+	ExportPath    string                          `json:"exportPath,omitempty"`
+	BackupPath    string                          `json:"backupPath,omitempty"`
 }
 
 type portfolioReplyEnvelope struct {
@@ -62,6 +63,7 @@ type portfolioRuntime struct {
 	svc            *portfolio.Service
 	coord          *portfolio.Coordinator
 	client         *market.MenuClient
+	intraday       *market.IntradayClient
 	quotesCh       chan portfolio.QuoteFetchResult
 	fxCh           chan portfolio.FXFetchResult
 	lookupCh       chan portLookupResult
@@ -69,7 +71,7 @@ type portfolioRuntime struct {
 	pendingExports int
 }
 
-func newPortfolioRuntime(intervalSeconds int) *portfolioRuntime {
+func newPortfolioRuntime(intervalSeconds int, intraday *market.IntradayClient) *portfolioRuntime {
 	svc := portfolio.NewService("")
 	client := market.NewMenuClient()
 	coord := portfolio.NewCoordinator(svc, intervalSeconds, client.Fetch, client.FetchUSDCNY)
@@ -77,6 +79,7 @@ func newPortfolioRuntime(intervalSeconds int) *portfolioRuntime {
 		svc:      svc,
 		coord:    coord,
 		client:   client,
+		intraday: intraday,
 		quotesCh: make(chan portfolio.QuoteFetchResult, 1),
 		fxCh:     make(chan portfolio.FXFetchResult, 1),
 		lookupCh: make(chan portLookupResult, 4),
@@ -85,6 +88,7 @@ func newPortfolioRuntime(intervalSeconds int) *portfolioRuntime {
 }
 
 func (p *portfolioRuntime) close() {
+	p.coord.FlushHistory()
 	p.client.Close()
 }
 
@@ -94,6 +98,7 @@ func (p *portfolioRuntime) triggerFetches(ctx context.Context, force bool) {
 }
 
 func (p *portfolioRuntime) snapshotIfRelevant() *portfolio.ValuationSnapshot {
+	p.svc.UpdateDayStartPrices(p.intraday)
 	snap := p.coord.Snapshot()
 	if snap.IsEmpty && snap.LoadError == "" && !p.coord.IsVisible() {
 		return nil
@@ -175,6 +180,7 @@ func (p *portfolioRuntime) handleCommand(ctx context.Context, cmd command, encod
 			reply(portfolioReplyBody{OK: true, ImportPreview: &prev})
 			return true, false
 		}
+		p.coord.PushMarketCache()
 		prev, err := p.svc.ImportOpeningApply(raw, req.ConfirmIfExisting)
 		if err != nil {
 			reply(portfolioReplyBody{OK: false, Error: err.Error(), ImportPreview: &prev})
@@ -207,6 +213,7 @@ func (p *portfolioRuntime) handleCommand(ctx context.Context, cmd command, encod
 			fail(fmt.Errorf("交易参数无效: %w", err))
 			return true, false
 		}
+		p.coord.PushMarketCache()
 		var tv portfolio.TransactionView
 		var err error
 		if cmd.Action == "portfolio_submit_edit_tx" {
@@ -234,6 +241,7 @@ func (p *portfolioRuntime) handleCommand(ctx context.Context, cmd command, encod
 				id = req.ID
 			}
 		}
+		p.coord.PushMarketCache()
 		if err := p.svc.DeleteTransaction(id); err != nil {
 			fail(err)
 			return true, false
@@ -254,6 +262,7 @@ func (p *portfolioRuntime) handleCommand(ctx context.Context, cmd command, encod
 		if req.PositionID == "" && cmd.Value != "" {
 			req.PositionID = cmd.Value
 		}
+		p.coord.PushMarketCache()
 		if err := p.svc.DeletePosition(req); err != nil {
 			fail(err)
 			return true, false
@@ -269,6 +278,7 @@ func (p *portfolioRuntime) handleCommand(ctx context.Context, cmd command, encod
 			fail(fmt.Errorf("补录参数无效: %w", err))
 			return true, false
 		}
+		p.coord.PushMarketCache()
 		if err := p.svc.SupplementOpeningPosition(req); err != nil {
 			fail(err)
 			return true, false
@@ -285,6 +295,7 @@ func (p *portfolioRuntime) handleCommand(ctx context.Context, cmd command, encod
 			fail(fmt.Errorf("拆分参数无效: %w", err))
 			return true, false
 		}
+		p.coord.PushMarketCache()
 		if err := p.svc.SplitManualPosition(req); err != nil {
 			fail(err)
 			return true, false
@@ -305,6 +316,7 @@ func (p *portfolioRuntime) handleCommand(ctx context.Context, cmd command, encod
 			fail(fmt.Errorf("参数无效: %w", err))
 			return true, false
 		}
+		p.coord.PushMarketCache()
 		if err := p.svc.SetOpeningNetInvested(req.Known, req.Amount, req.Note); err != nil {
 			fail(err)
 			return true, false
@@ -319,6 +331,7 @@ func (p *portfolioRuntime) handleCommand(ctx context.Context, cmd command, encod
 			fail(fmt.Errorf("期初录入参数无效: %w", err))
 			return true, false
 		}
+		p.coord.PushMarketCache()
 		if err := p.svc.AddOpeningDirect(req); err != nil {
 			fail(err)
 			return true, false
@@ -329,6 +342,15 @@ func (p *portfolioRuntime) handleCommand(ctx context.Context, cmd command, encod
 		reply(portfolioReplyBody{OK: true, Snapshot: &snap})
 		return true, true
 
+	case "portfolio_performance":
+		perf, err := p.coord.Performance()
+		if err != nil {
+			fail(err)
+			return true, false
+		}
+		reply(portfolioReplyBody{OK: true, Performance: &perf})
+		return true, false
+
 	case "portfolio_reset_corrupt":
 		backup, err := p.svc.ResetCorruptFile()
 		if err != nil {
@@ -336,6 +358,16 @@ func (p *portfolioRuntime) handleCommand(ctx context.Context, cmd command, encod
 			return true, false
 		}
 		p.coord.SyncSymbols()
+		snap := p.coord.Snapshot()
+		reply(portfolioReplyBody{OK: true, BackupPath: backup, Snapshot: &snap})
+		return true, true
+
+	case "portfolio_reset_corrupt_history":
+		backup, err := p.svc.ResetCorruptHistoryFile()
+		if err != nil {
+			fail(err)
+			return true, false
+		}
 		snap := p.coord.Snapshot()
 		reply(portfolioReplyBody{OK: true, BackupPath: backup, Snapshot: &snap})
 		return true, true

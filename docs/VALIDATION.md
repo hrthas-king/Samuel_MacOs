@@ -1,5 +1,20 @@
 # 验证记录 (Validation)
 
+## macOS 1.6.1 持仓收益率对账
+
+- 用合成账本覆盖建档前入金、建档后行情涨跌及当日追加资金。今日、每日、每周和每月的账户收益率末点与同一估值下的总览完全一致。
+- 回放旧格式历史，验证首笔分时样本可恢复起算资产。用建档日行情上涨后入金的场景验证，历史重算仍采用首笔估值的行情与汇率。修改期初净投入时，保留已有分时样本并重新计算账户收益。
+- 通过 `go test -count=1 ./...`、`go vet ./...`、Swift 曲线回归和通用包检查。两个二进制的 Apple Silicon 和 Intel 版本均返回 `1.6.1`。
+
+## macOS 1.6.0 持仓收益曲线
+
+- **算法、边界与历史重算测试（`internal/portfolio`）**：
+  - `performance_test.go` 覆盖合成对账基准案例（期初 `100,000` → 入金 `+20,000` 平价 → 次日增值 `+2,400` → 再次日出金 `-10,000` 平价 → 期末 `112,400` / 净入金 `+10,000` / 收益额 `+2,400` / 时间加权收益率 `+2.00%`，日收益之和等于周、月收益）、+10%/−10% 复合 `-1.00%`、空账户首笔入金建基、纯出入金、手续费一次计入、全额出金归零、同秒估值/资金流匹配（`effectiveDayEvalEnd`）、Modified Dietz 回退「估算」与缺口留白、跨年周、跨月拆月、闰年 2 月 29 日、美股周五收盘折算北京时间周六及 30 天窗口保留起算基准。
+  - `performance_store_test.go` 验证空账本不提前建档、同日多次刷新不重复产生日点、今日实时分时点位按分钟/资产变动采集并正确剥离当日出入金、后台 60s 节流轮询不误降级为 `cached`、重启无双倍计入资金流、补录/纠错/删除历史交易仅重算受影响日期后段并保留原历史报价/汇率来源、休市周末承接与交易日缺失留待补、不完整估值不写入虚假总资产，以及损坏或未来版本 `portfolio_history.json` 保留原文件且可恢复重建。
+- **全仓 Go 单元测试与跨平台验证**：`gofmt -l cmd internal` 洁净；`CGO_ENABLED=0 go test -count=1 ./...` 全部 10 个含测试 Go 包通过，`CGO_ENABLED=0 go vet ./...` 通过；`GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./...`、`go vet ./...` 与 `go test -exec=true ./...` 全部 12 个含测试包交叉编译与运行通过。
+- **SwiftUI 绘图检查与 Universal 打包校验**：独立编译运行 `tests/macos/PortfolioPerformanceChartTests.swift`（覆盖 `今日` 分时序列、30 天裁剪保留起算收益、缺失/未来留白、多粒度访问、单点居中与命中）、`ChartWindowTests.swift` 与 `BookkeepingChartTests.swift`；`Samuel-1.6.0-macos-universal.zip`（SHA-256 `4641d86f07c08a1dfad8ec4b85ee774a67cd4797994147ac7d7bcdda0522c7d2`）解压后安装至 `/Applications/Samuel.app`，通过 `codesign --verify --deep --strict`、`lipo -archs`（`arm64` + `x86_64`）、版本 `1.6.0` 检查、`scripts/check-macos-bundle.py` 全链路回归，并在实机后台采集验证今日分时点位自动累积（`09:59:48` 与 `10:41:33` 等）。
+- **版本升级与回退兼容性验证（`v1.5.1 → v1.6.0 → v1.5.1 → v1.6.0`）**：以 `macos-v1.5.1`（`f0b00e0`）与 `1.6.0` 编译后 `SamuelData` 在隔离临时 `SAMUEL_CONFIG` 目录依次执行初始化、只读升级、写入流水、回退至 `1.5.1`、再升级至 `1.6.0` 四轮核对，确认 `config.json`、`portfolio.json`（含 `c02a6789a1e4…` → `ba1cbc8abf38…`）与独立生活记账 `bookkeeping.json`（`6e735baa51a4…`）完整一致、`portfolio_history.json` 正常延续。
+
 ## macOS 1.5.1 主题外观、缩写分组与二级记账分类
 
 - **主题外观持久化与跨端配置测试**：[`config_test.go`](../internal/config/config_test.go) 的 `TestThemeConfigRoundTrip` 验证默认 `system`、`light`/`dark`/`system` 往返持久化及非法主题值拦截；`scripts/check-macos-bundle.py` 向编译后的 `SamuelData` 发送 `theme: "dark"` 验证输出帧与 `config.json` 同步写入。

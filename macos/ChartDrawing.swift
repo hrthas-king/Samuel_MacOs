@@ -21,14 +21,14 @@ struct BookChartAxis {
     let top: CGFloat
     let bottom: CGFloat
 
-    init?(values: [Double], count: Int, includeZero: Bool, left: CGFloat = 80, right: CGFloat = 12, top: CGFloat = 10, bottom: CGFloat = 22) {
+    init?(values: [Double], count: Int, includeZero: Bool, left: CGFloat = 80, right: CGFloat = 12, top: CGFloat = 10, bottom: CGFloat = 22, minPad: Double = 100) {
         guard count > 0, var lo = values.min(), var hi = values.max() else { return nil }
         if includeZero {
             lo = min(0, lo)
             hi = max(0, hi)
         }
         if lo == hi {
-            let pad = max(100, abs(lo) * 0.03)
+            let pad = max(minPad, abs(lo) * 0.03)
             hi += pad
             if !includeZero || lo != 0 {
                 lo -= pad

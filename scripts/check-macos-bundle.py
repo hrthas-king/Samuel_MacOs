@@ -1,9 +1,11 @@
 """Run both packaged binaries and exercise their JSON command interface."""
 
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
+import plistlib
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -11,13 +13,18 @@ from tempfile import TemporaryDirectory
 
 bundle = Path(sys.argv[1]).resolve()
 version = sys.argv[2]
+info = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())
+assert info["CFBundleName"] == info["CFBundleDisplayName"] == "Samuel Finance", info
+assert info["CFBundleIdentifier"] == "io.github.hrthas-king.Samuel", info
+assert info["CFBundleShortVersionString"] == version, info
 helper = bundle / "Contents/Helpers/SamuelData"
 app = bundle / "Contents/MacOS/Samuel"
 for binary in (app, helper):
     architectures = subprocess.check_output(["lipo", "-archs", binary], text=True).split()
     assert set(architectures) == {"arm64", "x86_64"}, (binary, architectures)
     result = subprocess.run([binary, "--version"], check=True, capture_output=True, text=True)
-    assert result.stdout.strip() == f"{binary.name} {version}", result.stdout
+    name = "Samuel Finance" if binary == app else "SamuelData"
+    assert result.stdout.strip() == f"{name} {version}", result.stdout
 
 with TemporaryDirectory() as tmp:
     root = Path(__file__).resolve().parents[1]
@@ -27,12 +34,21 @@ with TemporaryDirectory() as tmp:
         root / "tests/macos/ChartWindowTests.swift", "-o", geometry,
     ], check=True)
     subprocess.run([geometry], check=True)
+    sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
     book_charts = Path(tmp) / "BookkeepingChartTests"
     subprocess.run([
-        "xcrun", "swiftc", "-parse-as-library", root / "macos/ChartDrawing.swift",
+        "xcrun", "swiftc", "-swift-version", "5", "-parse-as-library", "-sdk", sdk,
+        root / "macos/ChartDrawing.swift",
         root / "tests/macos/BookkeepingChartTests.swift", "-o", book_charts,
     ], check=True)
     subprocess.run([book_charts], check=True)
+    perf_charts = Path(tmp) / "PortfolioPerformanceChartTests"
+    subprocess.run([
+        "xcrun", "swiftc", "-swift-version", "5", "-parse-as-library", "-sdk", sdk,
+        root / "macos/ChartDrawing.swift", root / "macos/PortfolioPerformanceModel.swift",
+        root / "tests/macos/PortfolioPerformanceChartTests.swift", "-o", perf_charts,
+    ], check=True)
+    subprocess.run([perf_charts], check=True)
     config = Path(tmp) / "config.json"
     commands = [
         {"action": "language", "value": "en"},
@@ -154,10 +170,17 @@ with TemporaryDirectory() as tmp:
         "quantity": "999", "price": "10.00", "fee": "0", "occurred_at": "2026-11-10T10:02:00+08:00"
     }}, "r3")
     r4, seen_frames = send_and_wait({"action": "portfolio_snapshot", "reqId": "r4"}, "r4")
-    assert r1["ok"] and r2["ok"] and not r3["ok"] and r4["ok"]
+    rp, _ = send_and_wait({"action": "portfolio_performance", "reqId": "rp"}, "rp")
+    assert r1["ok"] and r2["ok"] and not r3["ok"] and r4["ok"] and rp["ok"]
+    assert rp["performance"]["timeZone"] == "Asia/Shanghai"
+    assert rp["performance"]["defaultWindowDays"] == 30
     snap = r4["snapshot"]
+    assert snap["performance"].get("windows") == rp["performance"].get("windows")
     assert snap["summary"]["cashTotalCny"] == 98995.0
     assert snap["positions"][0]["code"] == "000001" and snap["positions"][0]["symbol"] == "000001.SZ"
+    # Incomplete quote offline state must NOT emit a non-null TotalAssetsCny in the performance curve.
+    today_pts = rp["performance"]["daily"]
+    assert today_pts and today_pts[-1]["quality"] == "pending" and today_pts[-1].get("closingAssetsCny") is None
     snap_id = snap["snapshotId"]
     p1, _ = send_and_wait({"action": "portfolio_pin_export", "value": snap_id, "reqId": "p1"}, "p1")
     w1, _ = send_and_wait({"action": "portfolio_write_export", "reqId": "w1", "payload": {"snapshotId": snap_id, "path": str(port_xlsx)}}, "w1")
@@ -165,10 +188,95 @@ with TemporaryDirectory() as tmp:
     proc.stdin.close()
     assert proc.wait(timeout=10) == 0
 
+    assert (port_cfg.parent / "portfolio_history.json").exists()
     subprocess.run([app, "--check-portfolio"], input=json.dumps({"portfolioReply": r4}) + "\n", text=True, check=True)
     if seen_frames:
         subprocess.run([app, "--check-feed"], input=json.dumps(seen_frames[-1]) + "\n", text=True, check=True)
     assert port_xlsx.exists()
+
+    # Portfolio 1.6.0 pure cash + manual valuation curve check on compiled Universal helper & native app decoder.
+    perf_cfg = Path(tmp) / "perf_dir" / "config.json"
+    pproc = subprocess.Popen(
+        [helper],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        env={**offline, "SAMUEL_CONFIG": str(perf_cfg)},
+        text=True,
+    )
+    def send_perf(cmd, target_req):
+        pproc.stdin.write(json.dumps(cmd) + "\n")
+        pproc.stdin.flush()
+        while True:
+            line = pproc.stdout.readline()
+            assert line, f"helper exited while waiting for {target_req}"
+            obj = json.loads(line)
+            if "portfolioReply" in obj and obj["portfolioReply"].get("reqId") == target_req:
+                return obj["portfolioReply"]
+
+    assert send_perf({"action": "portfolio_add_opening", "reqId": "g0", "payload": {
+        "account": "Main", "cashCurrency": "CNY", "cashAmount": "100000",
+        "setNetInvested": True, "netInvestedKnown": True, "netInvestedCny": "100000",
+    }}, "g0")["ok"]
+    assert send_perf({"action": "portfolio_submit_tx", "reqId": "g1", "payload": {
+        "id": "g-dep", "type": "deposit", "account": "Main", "currency": "CNY", "amount": "20000",
+    }}, "g1")["ok"]
+    g2 = send_perf({"action": "portfolio_submit_tx", "reqId": "g2", "payload": {
+        "id": "g-wd", "type": "withdraw", "account": "Main", "currency": "CNY", "amount": "10000",
+    }}, "g2")
+    assert g2["ok"]
+    gperf = send_perf({"action": "portfolio_performance", "reqId": "gp"}, "gp")
+    g_snapshot = send_perf({"action": "portfolio_snapshot", "reqId": "gs"}, "gs")
+    pproc.stdin.close()
+    assert pproc.wait(timeout=10) == 0
+    assert gperf["ok"] and gperf["performance"]["daily"][-1]["closingAssetsCny"] == 110000.0
+    assert abs(gperf["performance"]["weekly"][-1]["externalInflowCny"] - 10000.0) < 0.01
+    assert abs(gperf["performance"]["weekly"][-1]["periodReturnPct"]) < 0.001
+    assert g_snapshot["ok"]
+    perf = gperf["performance"]
+    latest_day = perf["daily"][-1]
+    windows = perf["windows"]
+    assert set(windows) == {"w1", "m1", "m3", "ytd"}
+    by_key = {point["key"]: point for point in perf["daily"]}
+    assert sum(len(window["points"]) for window in windows.values()) <= 493
+    assert windows == g_snapshot["snapshot"]["performance"]["windows"]
+    for name, window in windows.items():
+        expected_start = datetime.fromisoformat(perf["asOfDate"]).date()
+        if name == "ytd":
+            expected_start = expected_start.replace(month=1, day=1)
+        else:
+            expected_start -= timedelta(days={"w1": 6, "m1": 29, "m3": 89}[name])
+        assert window["requestedStartDate"] == expected_start.isoformat()
+        assert window["points"].keys() <= by_key.keys()
+        assert window["openingAssetsCny"] == 100_000.0
+        endpoint = window["points"][latest_day["key"]]
+        assert abs(endpoint["pnlCny"]) <= 0.01
+        assert abs(endpoint["returnPct"]) < 0.000001
+        assert endpoint["netFlowCny"] == 10_000.0
+        assert endpoint["method"] == "twr"
+    assert latest_day["valuationQuality"] == "verified"
+    account_return = g2["snapshot"]["summary"]["totalReturnPct"]
+    for granularity in ("today", "daily", "weekly", "monthly"):
+        point = gperf["performance"][granularity][-1]
+        assert point["netInvestedCny"] == 110000.0
+        assert point["accountReturnPct"] == account_return == 0
+        assert point["accountPnlCny"] == 0
+    def check_native_portfolio(reply):
+        subprocess.run([app, "--check-portfolio"], input=json.dumps({"portfolioReply": reply}) + "\n",
+                       text=True, check=True)
+
+    check_native_portfolio(g_snapshot)
+    legacy_snapshot = deepcopy(g_snapshot)
+    legacy_performance = legacy_snapshot["snapshot"]["performance"]
+    del legacy_performance["windows"]
+    def remove_new_point_fields(points):
+        for point in points:
+            for field in ("valuationQuality", "periodEstimated", "cumEstimated", "isCarryForward",
+                          "periodFlowUnknown", "cumFlowUnknown"):
+                point.pop(field, None)
+            remove_new_point_fields(point.get("days", []))
+
+    for series in ("daily", "weekly", "monthly", "today"):
+        remove_new_point_fields(legacy_performance.get(series, []))
+    check_native_portfolio(legacy_snapshot)
     import zipfile
     import xml.etree.ElementTree as ET
     with zipfile.ZipFile(port_xlsx) as zf:

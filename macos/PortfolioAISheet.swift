@@ -3,6 +3,32 @@ import Foundation
 import SwiftUI
 
 struct PortfolioAIResult: Decodable {
+    struct Today: Decodable {
+        struct Attribution: Decodable {
+            struct Position: Decodable {
+                let account: String
+                let name: String
+                let symbol: String?
+                let pnlCny: Double
+                let estimated: Bool?
+            }
+            let positions: [Position]
+            let cashAndOtherCny: Double
+        }
+        let date: String
+        let valuedAt: String?
+        let openingAt: String?
+        let openingBasis: String?
+        let quality: String
+        let returnMethod: String?
+        let openingAssetsCny: Double?
+        let closingAssetsCny: Double?
+        let netInflowCny: Double?
+        let pnlCny: Double?
+        let returnPct: Double?
+        let attribution: Attribution?
+    }
+
     struct PortfolioDiagnosis: Decodable {
         let allocationSummary: String
         let pnlAndCostAnalysis: String
@@ -83,6 +109,8 @@ struct PortfolioAIResult: Decodable {
     let overallHealthRating: String
     let confidence: String
     let executiveSummary: String
+    let todayAnalysis: String?
+    let today: Today?
     let portfolioDiagnosis: PortfolioDiagnosis
     let macroEnvironment: MacroEnvironment
     let holdingAnalyses: [HoldingAnalysis]
@@ -105,12 +133,32 @@ struct PortfolioAIResult: Decodable {
 
     func toMarkdownText() -> String {
         var lines: [String] = []
-        lines.append("# Samuel AI 持仓总结报告 (\(asOf))")
+        lines.append("# \(SamuelVersion.name) AI 持仓总结报告 (\(asOf))")
         lines.append("综合评级：\(overallHealthRating) · 置信度：\(confidence)" + (modelLabel.map { " · 模型：\($0)" } ?? ""))
         lines.append("")
         lines.append("## 核心结论")
         lines.append(executiveSummary)
         lines.append("")
+        if let today {
+            lines.append("## 当日表现 · \(today.date)（北京时间）")
+            if let at = today.valuedAt { lines.append("截至 \(at)") }
+            lines.append("- 当日收益额 \(PerfHelper.formatAmount(today.pnlCny, signed: true)) 元")
+            lines.append("- 当日收益率 \(PerfHelper.formatPercent(today.returnPct))")
+            lines.append("- 外部净入金 \(PerfHelper.formatAmount(today.netInflowCny, signed: true)) 元")
+            lines.append("- 期初资产 \(PerfHelper.formatAmount(today.openingAssetsCny)) 元")
+            lines.append("- 最新总资产 \(PerfHelper.formatAmount(today.closingAssetsCny)) 元")
+            if today.quality == "estimate" { lines.append("- 含估算") }
+            if today.openingBasis == "previous_snapshot" { lines.append("- 期初沿用上一日最后一笔估值") }
+            if let attribution = today.attribution {
+                for p in attribution.positions {
+                    let estimate = p.estimated == true ? "（估算）" : ""
+                    lines.append("- \(p.account) · \(p.name) \(PerfHelper.formatAmount(p.pnlCny, signed: true)) 元\(estimate)")
+                }
+                lines.append("- 现金及其他差额 \(PerfHelper.formatAmount(attribution.cashAndOtherCny, signed: true)) 元")
+            }
+            if let todayAnalysis { lines.append(todayAnalysis) }
+            lines.append("")
+        }
         lines.append("## 一、持仓结构与盈亏诊断")
         lines.append("- **配置与现金**：\(portfolioDiagnosis.allocationSummary)")
         lines.append("- **盈亏与成本**：\(portfolioDiagnosis.pnlAndCostAnalysis)")
@@ -268,6 +316,7 @@ struct PortfolioAISheet: View {
     let upIsRed: Bool
     let onClose: () -> Void
 
+    @AppStorage(PortfolioPrivacy.preference) private var amountsHidden = false
     @ViewState private var showingSettings = false
     @ViewState private var copiedFeedback = false
 
@@ -306,12 +355,13 @@ struct PortfolioAISheet: View {
                         }
                         .font(.caption2).foregroundStyle(.secondary)
                     } else {
-                        Text(tr("结合持仓盈亏、市场趋势、VIX/CNN 恐慌指数、利率通胀、财报年报与公司新闻生成深度总结",
-                                "Synthesizes portfolio P&L, market trend, fear gauge, rates/inflation, earnings & news."))
+                        Text(tr("分析当日收益与持仓贡献，以及宏观趋势、财报和新闻",
+                                "Reviews today's returns and holding contributions alongside macro trends, earnings and news."))
                             .font(.caption2).foregroundStyle(.secondary)
                     }
                 }
                 Spacer()
+                PortfolioAmountsEye(english: english)
                 if let res = store.result {
                     Button {
                         NSPasteboard.general.clearContents()
@@ -325,6 +375,7 @@ struct PortfolioAISheet: View {
                         Label(copiedFeedback ? tr("已复制", "Copied") : tr("复制报告", "Copy"), systemImage: "doc.on.doc")
                     }
                     .controlSize(.small)
+                    .disabled(amountsHidden)
                 }
                 Button {
                     showingSettings = true
@@ -353,7 +404,7 @@ struct PortfolioAISheet: View {
                     .disabled(store.busy)
 
                 Spacer()
-                if store.cliTrace != nil {
+                if store.cliTrace != nil && !amountsHidden {
                     Button(tr("打开 CLI", "Open CLI"), action: store.openCLI)
                         .buttonStyle(.bordered)
                         .controlSize(.small)
@@ -394,7 +445,18 @@ struct PortfolioAISheet: View {
                                     "Showing previous report while new analysis runs."))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
-                        reportContent(res)
+                        if let today = res.today {
+                            todaySection(today, analysis: amountsHidden ? nil : res.todayAnalysis)
+                        } else if !store.busy && !amountsHidden {
+                            Text(tr("重新分析可为这份报告补充当日表现与归因。", "Re-analyze to add today's performance and attribution."))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        if amountsHidden {
+                            Label(tr("报告正文已隐藏，点击眼睛显示", "Report details hidden. Use the eye button to show them."), systemImage: "eye.slash")
+                                .font(.callout).foregroundStyle(.secondary)
+                        } else {
+                            reportContent(res)
+                        }
                     } else if !store.busy && store.failure == nil {
                         emptyPromptCard
                     }
@@ -421,7 +483,8 @@ struct PortfolioAISheet: View {
                 Text(tr("无法打开「终端」查看 CLI 实时日志。", "Could not launch Terminal for CLI log."))
                     .font(.callout)
             case .helper(let msg):
-                Text(msg).font(.callout).foregroundStyle(.red)
+                Text(amountsHidden ? tr("分析未完成", "Analysis did not complete") : msg)
+                    .font(.callout).foregroundStyle(.red)
             }
         }
         .padding(10)
@@ -432,6 +495,8 @@ struct PortfolioAISheet: View {
     private var emptyPromptCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(tr("一键分析内容包含：", "What this analysis covers:")).font(.callout.bold())
+            Text(tr("**当日表现**　北京时间当日收益、净入金和主要持仓贡献。",
+                    "Today: Beijing-day return, net external flows and main holding contributions."))
             Text(tr("1. **持仓全景诊断**：核对总投入、当前总资产、现金缓冲、清仓亏损与浮盈亏结构、账户/币种分散度及数据缺失提示。",
                     "1. Portfolio diagnosis: net invested vs total assets, cash buffer, realized vs unrealized P&L, diversification."))
             Text(tr("2. **市场趋势与恐慌程度**：美股 SPX / NDX 及 A 股上证 / 创业板均线位置、RSI、RSP/SPY 广度、VIX 期限结构与 CNN 恐惧贪婪指数。",
@@ -446,6 +511,66 @@ struct PortfolioAISheet: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func todaySection(_ today: PortfolioAIResult.Today, analysis: String?) -> some View {
+        let estimated = today.quality == "estimate" || today.returnMethod == "dietz"
+        let badge = today.quality == "pending" ? tr("待补", "Pending") : (estimated ? tr("估算", "Estimated") : nil)
+        return sectionCard(title: tr("当日表现与归因", "Today's Performance and Attribution"),
+                           badge: badge, badgeColor: .orange) {
+            if let asOf = today.valuedAt {
+                Text(tr("估值截至 ", "Valued through ") + String(asOf.prefix(16)) + tr("（北京时间）", " Beijing time"))
+                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            } else {
+                Text(today.date + tr("（北京时间）", " Beijing time"))
+                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            }
+            HStack(alignment: .top, spacing: 18) {
+                dayMetric(tr("当日收益额（元）", "Day P&L (CNY)"), shownAmount(today.pnlCny),
+                          color: amountsHidden ? .secondary : changeTint(today.pnlCny, upIsRed))
+                dayMetric(tr("当日收益率", "Day Return"), PerfHelper.formatPercent(today.returnPct),
+                          color: changeTint(today.returnPct, upIsRed))
+                dayMetric(tr("净入金（元）", "Net Flow (CNY)"), shownAmount(today.netInflowCny))
+                dayMetric(tr("期初资产（元）", "Opening Assets (CNY)"), shownAmount(today.openingAssetsCny, signed: false))
+                dayMetric(tr("最新资产（元）", "Latest Assets (CNY)"), shownAmount(today.closingAssetsCny, signed: false))
+                Spacer()
+            }
+            if today.openingBasis == "previous_snapshot" {
+                Text(tr("期初沿用上一日最后一笔估值", "Opening estimated from the preceding day's last valuation"))
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if let openingAt = today.openingAt {
+                Text(tr("期初 ", "Opening ") + String(openingAt.prefix(16)))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if !amountsHidden, let attribution = today.attribution, !attribution.positions.isEmpty {
+                HStack(alignment: .top, spacing: 15) {
+                    ForEach(Array(attribution.positions.prefix(4).enumerated()), id: \.offset) { _, pos in
+                        dayMetric(pos.name + (pos.estimated == true ? tr("（估算）", " (est.)") : ""),
+                                  shownAmount(pos.pnlCny) + tr(" 元", " CNY"), color: changeTint(pos.pnlCny, upIsRed))
+                            .help([pos.account, pos.symbol].compactMap { $0 }.joined(separator: " · "))
+                    }
+                    Spacer(minLength: 0)
+                }
+                if abs(attribution.cashAndOtherCny) >= 0.01 {
+                    Text(tr("现金及其他差额 ", "Cash and other changes ") + shownAmount(attribution.cashAndOtherCny) + tr(" 元", " CNY"))
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
+            if let analysis, !analysis.isEmpty {
+                Text(analysis).font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func shownAmount(_ amount: Double?, signed: Bool = true) -> String {
+        PortfolioPrivacy.display(PerfHelper.formatAmount(amount, signed: signed), hidden: amountsHidden)
+    }
+
+    private func dayMetric(_ title: String, _ value: String, color: Color = .primary) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Text(value).font(.callout.weight(.semibold).monospacedDigit()).foregroundStyle(color)
+        }
     }
 
     @ViewBuilder

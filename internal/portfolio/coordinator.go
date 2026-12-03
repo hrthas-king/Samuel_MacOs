@@ -50,6 +50,7 @@ type Coordinator struct {
 	fxCancel    context.CancelFunc
 	cachedFX    *market.FXRate
 	lastFXErr   string
+	lastBgQuote time.Time
 
 	recentSnaps   []ValuationSnapshot
 	pinnedExports map[string]ExportBundle
@@ -152,6 +153,11 @@ func (c *Coordinator) ResetInFlight() {
 	c.fxNextTry = time.Time{}
 }
 
+const (
+	backgroundQuotePollInterval = 60 * time.Second
+	backgroundFXPollInterval    = 5 * time.Minute
+)
+
 func (c *Coordinator) StartQuoteFetch(ctx context.Context, force bool, out chan<- QuoteFetchResult) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -165,8 +171,16 @@ func (c *Coordinator) StartQuoteFetch(ctx context.Context, force bool, out chan<
 		return false
 	}
 	now := c.nowFn()
-	if !force && (!c.visible || now.Before(c.quoteNextTry)) {
-		return false
+	if !force {
+		if now.Before(c.quoteNextTry) {
+			return false
+		}
+		if !c.visible && !c.lastBgQuote.IsZero() && now.Sub(c.lastBgQuote) < backgroundQuotePollInterval {
+			return false
+		}
+	}
+	if !c.visible {
+		c.lastBgQuote = now
 	}
 	c.quoteBusy = true
 	ep := c.quoteEpoch
@@ -228,8 +242,19 @@ func (c *Coordinator) StartFXFetch(ctx context.Context, force bool, out chan<- F
 		// Still allow force refresh if desired, or skip when not needed unless explicit force.
 	}
 	now := c.nowFn()
-	if !force && (!c.visible || now.Sub(c.fxFetchedAt) < time.Minute || now.Before(c.fxNextTry)) {
-		return false
+	if !force {
+		if now.Before(c.fxNextTry) {
+			return false
+		}
+		if c.visible {
+			if now.Sub(c.fxFetchedAt) < time.Minute {
+				return false
+			}
+		} else {
+			if !c.fxFetchedAt.IsZero() && now.Sub(c.fxFetchedAt) < backgroundFXPollInterval {
+				return false
+			}
+		}
 	}
 	if force && !c.svc.NeedsFX() {
 		return false
@@ -274,13 +299,14 @@ func (c *Coordinator) HandleFXFetch(res FXFetchResult) bool {
 	return true
 }
 
-func (c *Coordinator) Snapshot() ValuationSnapshot {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	now := c.nowFn()
+func (c *Coordinator) buildInputsLocked(now time.Time) (map[string]QuoteInput, FXInput) {
 	syms := c.svc.ActiveSymbols()
 	c.tracker.SetSymbols(syms)
-	pViews := c.tracker.PortfolioViews(now, c.intervalSec)
+	viewInterval := c.intervalSec
+	if !c.visible && viewInterval < 35 {
+		viewInterval = 35
+	}
+	pViews := c.tracker.PortfolioViews(now, viewInterval)
 
 	quotes := make(map[string]QuoteInput, len(pViews))
 	for _, pv := range pViews {
@@ -294,32 +320,14 @@ func (c *Coordinator) Snapshot() ValuationSnapshot {
 			}
 			continue
 		}
-		q := pv.Quote
-		st := QuoteFresh
+		input := QuoteInputFromMarket(*pv.Quote, pv.ReceivedAt)
+		input.Name = pv.DisplayName()
+		input.StatusReason = pv.Reason
+		input.SessionLabel = pv.Quote.Session
 		if !pv.Healthy {
-			st = QuoteCached
-		} else if q.DelaySeconds > 0 || q.Reference {
-			st = QuoteDelayed
-		} else if q.State == market.StateClosed {
-			st = QuoteClosedValid
+			input.Status = QuoteCached
 		}
-		quotes[pv.Symbol] = QuoteInput{
-			Symbol:        pv.Symbol,
-			Name:          pv.DisplayName(),
-			Price:         q.Price,
-			ChangePercent: q.ChangePercent,
-			Currency:      q.Currency,
-			TradeTime:     q.TradeTime,
-			ReceivedAt:    pv.ReceivedAt.Unix(),
-			SessionState:  q.State,
-			SessionLabel:  q.Session,
-			Source:        q.QuoteSource,
-			Decimals:      market.PriceDecimals(pv.Symbol),
-			Status:        st,
-			StatusReason:  pv.Reason,
-			DelaySeconds:  q.DelaySeconds,
-			IsReference:   q.Reference,
-		}
+		quotes[pv.Symbol] = input
 	}
 
 	var fxIn FXInput
@@ -341,6 +349,62 @@ func (c *Coordinator) Snapshot() ValuationSnapshot {
 			Err:       c.lastFXErr,
 		}
 	}
+	return quotes, fxIn
+}
+
+func QuoteInputFromMarket(q market.Quote, receivedAt time.Time) QuoteInput {
+	status := QuoteFresh
+	switch {
+	case q.DelaySeconds > 0 || q.Reference:
+		status = QuoteDelayed
+	case q.State == market.StateClosed:
+		status = QuoteClosedValid
+	}
+	var previousClose float64
+	if q.ChangeBasis == "腾讯前收" {
+		previousClose = q.ChangeBase
+	}
+	return QuoteInput{
+		Symbol: q.Symbol, Name: q.DisplayName(), Price: q.Price, PreviousClose: previousClose,
+		ChangeBase: q.ChangeBase, ChangePercent: q.ChangePercent, Currency: q.Currency, TradeTime: q.TradeTime,
+		ReceivedAt: receivedAt.Unix(), SessionState: q.State, SessionLabel: q.SessionText(),
+		Source: q.QuoteSource, Decimals: market.PriceDecimals(q.Symbol), Status: status,
+		DelaySeconds: q.DelaySeconds, IsReference: q.Reference,
+	}
+}
+
+func (c *Coordinator) PushMarketCache() {
+	c.mu.Lock()
+	now := c.nowFn()
+	quotes, fxIn := c.buildInputsLocked(now)
+	c.mu.Unlock()
+	c.svc.SetMarketCache(quotes, fxIn)
+}
+
+func (c *Coordinator) EnsureTodayRecorded() bool {
+	c.mu.Lock()
+	now := c.nowFn()
+	c.mu.Unlock()
+	if !c.svc.NeedsTodayHistoryRecord(now) {
+		return false
+	}
+	c.Snapshot()
+	return true
+}
+
+func (c *Coordinator) Performance() (PortfolioPerformance, error) {
+	return c.svc.Performance()
+}
+
+func (c *Coordinator) FlushHistory() {
+	c.svc.FlushHistory()
+}
+
+func (c *Coordinator) Snapshot() ValuationSnapshot {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.nowFn()
+	quotes, fxIn := c.buildInputsLocked(now)
 
 	snap := c.svc.Snapshot(quotes, fxIn, c.lastQuoteErr)
 	c.recentSnaps = append(c.recentSnaps, snap)

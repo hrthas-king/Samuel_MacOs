@@ -11,6 +11,7 @@ private func nowTimestampText() -> String {
 
 @MainActor
 struct AddOrTradeSheet: View {
+    @AppStorage(PortfolioPrivacy.preference) private var amountsHidden = false
     @ObservedObject var feed: Feed
     let english: Bool
     let upIsRed: Bool
@@ -93,6 +94,7 @@ struct AddOrTradeSheet: View {
             HStack {
                 Text(tr("添加持仓／记交易", "Add Position / Record Trade")).font(.headline)
                 Spacer()
+                PortfolioAmountsEye(english: english)
                 Button(tr("关闭", "Close"), action: onDone)
             }
 
@@ -111,7 +113,7 @@ struct AddOrTradeSheet: View {
                         openingForm
                     }
                     if !errorMessage.isEmpty {
-                        Text(errorMessage).font(.callout).foregroundStyle(.red)
+                        Text(amountsHidden ? tr("操作未完成", "Could not complete the operation") : errorMessage).font(.callout).foregroundStyle(.red)
                     }
                 }
                 .padding(.vertical, 4)
@@ -172,13 +174,13 @@ struct AddOrTradeSheet: View {
                 symbolRow(allowManual: false)
                 HStack {
                     Text(tr("数量 (股/份)", "Quantity")).frame(width: 90, alignment: .leading).font(.callout)
-                    TextField("1000", text: $quantity)
+                    PortfolioPrivateField("1000", text: $quantity)
                     Text(tr("成交单价", "Price")).font(.callout)
-                    TextField("2.000", text: $price)
+                    PortfolioPrivateField("2.000", text: $price)
                 }
                 HStack {
                     Text(tr("手续费", "Fee")).frame(width: 90, alignment: .leading).font(.callout)
-                    TextField("0", text: $fee)
+                    PortfolioPrivateField("0", text: $fee)
                     Text(tr("币种", "Currency")).font(.callout)
                     Text(currency).font(.callout.bold()).frame(width: 44)
                 }
@@ -196,7 +198,7 @@ struct AddOrTradeSheet: View {
                 }
                 HStack {
                     Text(tr("金额", "Amount")).frame(width: 90, alignment: .leading).font(.callout)
-                    TextField("10000.00", text: $amount)
+                    PortfolioPrivateField("10000.00", text: $amount)
                 }
                 if currency == "USD" {
                     fxRow
@@ -211,16 +213,16 @@ struct AddOrTradeSheet: View {
                     .onChange(of: currency) { newVal in
                         toCurrency = newVal == "CNY" ? "USD" : "CNY"
                     }
-                    TextField(tr("卖出金额", "From amount"), text: $amount)
+                    PortfolioPrivateField(tr("卖出金额", "From amount"), text: $amount)
                 }
                 HStack {
                     Text(tr("买入币种", "To")).frame(width: 90, alignment: .leading).font(.callout)
                     Text(toCurrency).font(.callout.bold()).frame(width: 140, alignment: .leading)
-                    TextField(tr("买入金额", "To amount"), text: $toAmount)
+                    PortfolioPrivateField(tr("买入金额", "To amount"), text: $toAmount)
                 }
                 HStack {
                     Text(tr("手续费", "Fee")).frame(width: 90, alignment: .leading).font(.callout)
-                    TextField("0", text: $fee)
+                    PortfolioPrivateField("0", text: $fee)
                 }
             }
 
@@ -231,7 +233,7 @@ struct AddOrTradeSheet: View {
             }
             HStack {
                 Text(tr("备注", "Note")).frame(width: 90, alignment: .leading).font(.callout)
-                TextField(tr("可选", "Optional"), text: $note)
+                PortfolioPrivateField(tr("可选", "Optional"), text: $note)
             }
 
             if let p = preview {
@@ -249,7 +251,7 @@ struct AddOrTradeSheet: View {
                         HStack {
                             Toggle(tr("已知累计净投入", "Known amount"), isOn: $openNetKnown)
                             if openNetKnown {
-                                TextField(tr("人民币总净投入", "Net invested CNY"), text: $openNetAmount)
+                                PortfolioPrivateField(tr("人民币总净投入", "Net invested CNY"), text: $openNetAmount)
                             } else {
                                 Text(tr("将显示为「待补录」", "Will show as Pending")).font(.caption).foregroundStyle(.secondary)
                             }
@@ -261,7 +263,7 @@ struct AddOrTradeSheet: View {
                             Text("CNY").tag("CNY")
                             Text("USD").tag("USD")
                         }.pickerStyle(.segmented).frame(width: 120)
-                        TextField(tr("留空则不新增现金", "Leave blank to skip"), text: $openCashAmount)
+                        PortfolioPrivateField(tr("留空则不新增现金", "Leave blank to skip"), text: $openCashAmount)
                     }
                 }.padding(6)
             }
@@ -278,14 +280,14 @@ struct AddOrTradeSheet: View {
                     if openStyle == "shares" {
                         HStack {
                             Text(tr("持有数量", "Shares")).frame(width: 90, alignment: .leading).font(.callout)
-                            TextField("10000", text: $quantity)
+                            PortfolioPrivateField("10000", text: $quantity)
                         }
                         HStack {
                             Picker("", selection: $openCostMode) {
                                 Text(tr("剩余总成本", "Total Cost")).tag("total")
                                 Text(tr("含费均价", "Avg Cost")).tag("avg")
                             }.labelsHidden().frame(width: 110)
-                            TextField(openCostMode == "total" ? "20010.00" : "2.001", text: $openCost)
+                            PortfolioPrivateField(openCostMode == "total" ? "20010.00" : "2.001", text: $openCost)
                             Text(currency).font(.caption).foregroundStyle(.secondary)
                         }
                         if currency == "USD" {
@@ -294,11 +296,11 @@ struct AddOrTradeSheet: View {
                     } else {
                         HStack {
                             Text(tr("当前市值", "Market Val")).frame(width: 90, alignment: .leading).font(.callout)
-                            TextField("25000.00", text: $openSnapshotMV)
+                            PortfolioPrivateField("25000.00", text: $openSnapshotMV)
                         }
                         HStack {
                             Text(tr("在手浮盈亏", "Unrealized")).frame(width: 90, alignment: .leading).font(.callout)
-                            TextField(tr("可选，用于推算成本，如 -1500.00", "Optional, e.g. -1500.00"), text: $openSnapshotPnL)
+                            PortfolioPrivateField(tr("可选，用于推算成本，如 -1500.00", "Optional, e.g. -1500.00"), text: $openSnapshotPnL)
                         }
                     }
                 }.padding(6)
@@ -357,7 +359,7 @@ struct AddOrTradeSheet: View {
     private var fxRow: some View {
         HStack {
             Text(tr("汇率 (1 USD=)", "FX (1 USD=)")).frame(width: 90, alignment: .leading).font(.callout)
-            TextField("7.2000", text: $fxRate)
+            PortfolioPrivateField("7.2000", text: $fxRate)
             if let cur = currentFX {
                 Button(String(format: tr("用现汇 %.4f", "Use %.4f"), cur)) {
                     fxRate = String(format: "%.4f", cur)
@@ -368,7 +370,10 @@ struct AddOrTradeSheet: View {
 
     private func previewCard(_ p: MutationPreview) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            if p.valid {
+            if amountsHidden {
+                Text(p.valid ? tr("校验通过 · 金额已隐藏", "Valid · Amounts hidden") : tr("校验未通过", "Validation failed"))
+                    .font(.callout).foregroundStyle(p.valid ? Color.secondary : .red)
+            } else if p.valid {
                 Text(tr("记账变化预览", "Preview Changes")).font(.caption.bold()).foregroundStyle(.tint)
                 HStack {
                     Text(tr("现金 (\(p.currency))", "Cash (\(p.currency))"))
@@ -539,6 +544,7 @@ struct AddOrTradeSheet: View {
 
 @MainActor
 struct ImportPreviewSheet: View {
+    @AppStorage(PortfolioPrivacy.preference) private var amountsHidden = false
     @ObservedObject var feed: Feed
     let english: Bool
     let path: String
@@ -556,6 +562,7 @@ struct ImportPreviewSheet: View {
                 Text(tr("期初导入核对预览", "Opening Snapshot Import Preview")).font(.headline)
                 Spacer()
                 Text(URL(fileURLWithPath: path).lastPathComponent).font(.caption).foregroundStyle(.secondary)
+                PortfolioAmountsEye(english: english)
             }
 
             HStack(spacing: 12) {
@@ -568,7 +575,8 @@ struct ImportPreviewSheet: View {
             }
 
             HStack(spacing: 8) {
-                Text(tr("期初净投入: ", "Opening Net Invested: ") + preview.netInvestedText).font(.caption).foregroundStyle(.secondary)
+                Text(tr("期初净投入 ", "Opening Net Invested ") + PortfolioPrivacy.display(preview.netInvestedText, hidden: amountsHidden))
+                    .font(.caption).foregroundStyle(.secondary)
                 if preview.sameBatchAlready {
                     Text(tr("· 同一批次已导入，不会重复新增记录", "· Same batch already imported; idempotent"))
                         .font(.caption).foregroundStyle(.orange)
@@ -590,7 +598,8 @@ struct ImportPreviewSheet: View {
                                 Text(d.code.isEmpty ? "—" : d.code).frame(width: 62, alignment: .leading).monospacedDigit()
                                 Text(d.status).frame(width: 66, alignment: .leading)
                                     .foregroundStyle(d.status == "added" ? .green : (d.status == "updated" ? .orange : .secondary))
-                                Text(d.incoming).frame(maxWidth: .infinity, alignment: .trailing).monospacedDigit()
+                                Text(PortfolioPrivacy.display(d.incoming, hidden: amountsHidden))
+                                    .frame(maxWidth: .infinity, alignment: .trailing).monospacedDigit()
                             }
                             .font(.caption)
                             .padding(.vertical, 3)
@@ -603,7 +612,7 @@ struct ImportPreviewSheet: View {
             }
 
             if !errorMessage.isEmpty {
-                Text(errorMessage).font(.callout).foregroundStyle(.red)
+                Text(amountsHidden ? tr("操作未完成", "Could not complete the operation") : errorMessage).font(.callout).foregroundStyle(.red)
             }
 
             HStack {
@@ -623,7 +632,7 @@ struct ImportPreviewSheet: View {
     private func statBox(_ title: String, _ val: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.caption2).foregroundStyle(.secondary)
-            Text(val).font(.callout.bold().monospacedDigit())
+            Text(PortfolioPrivacy.display(val, hidden: amountsHidden)).font(.callout.bold().monospacedDigit())
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(8)
@@ -653,6 +662,7 @@ struct ImportPreviewSheet: View {
 
 @MainActor
 struct SupplementPositionSheet: View {
+    @AppStorage(PortfolioPrivacy.preference) private var amountsHidden = false
     @ObservedObject var feed: Feed
     let english: Bool
     let position: PositionSnapshot
@@ -709,6 +719,7 @@ struct SupplementPositionSheet: View {
             HStack {
                 Text("\(position.account) · \(position.name)").font(.headline)
                 Spacer()
+                PortfolioAmountsEye(english: english)
                 Button(tr("关闭", "Close"), action: onDone)
             }
 
@@ -743,7 +754,7 @@ struct SupplementPositionSheet: View {
                     }
                     HStack {
                         Text(tr("当前市值 (CNY)", "Market Value")).frame(width: 110, alignment: .leading)
-                        TextField("24358.68", text: $manualMV)
+                        PortfolioPrivateField("25000.00", text: $manualMV)
                     }
                     HStack {
                         Text(tr("估值日期时间", "Valuation Time")).frame(width: 110, alignment: .leading)
@@ -782,11 +793,11 @@ struct SupplementPositionSheet: View {
                     }
                     HStack {
                         Text(tr("基准市值 (\(position.currency))", "Benchmark MV")).frame(width: 110, alignment: .leading)
-                        TextField("25000.00", text: $benchMV)
+                        PortfolioPrivateField("25000.00", text: $benchMV)
                     }
                     HStack {
                         Text(tr("同一时点基准价", "Benchmark Price")).frame(width: 110, alignment: .leading)
-                        TextField("650.99", text: $benchPrice)
+                        PortfolioPrivateField("650.99", text: $benchPrice)
                         if let info = benchLookupInfo, let p = info.price {
                             Button(tr("用现价", "Use Last")) {
                                 benchPrice = String(format: "%.*f", info.decimals, p)
@@ -816,11 +827,11 @@ struct SupplementPositionSheet: View {
                         .font(.caption).foregroundStyle(.secondary)
                     HStack {
                         Text(tr("历史汇率", "Historical FX")).frame(width: 110, alignment: .leading)
-                        TextField("7.0000", text: $costFXRate)
+                        PortfolioPrivateField("7.0000", text: $costFXRate)
                     }
                     HStack {
                         Text(tr("或人民币总成本", "Or Cost (CNY)")).frame(width: 110, alignment: .leading)
-                        TextField("7000.00", text: $costCNYInput)
+                        PortfolioPrivateField("7000.00", text: $costCNYInput)
                     }
                 }
             } else {
@@ -836,7 +847,7 @@ struct SupplementPositionSheet: View {
                     }
                     HStack {
                         Text(tr("实际持有份额", "Actual Shares")).frame(width: 110, alignment: .leading)
-                        TextField("4000", text: $shares)
+                        PortfolioPrivateField("4000", text: $shares)
                     }
                     Toggle(tr("使用券商实际成本校正推算成本", "Override inferred cost with broker cost"), isOn: $overrideCost)
                     if overrideCost {
@@ -845,7 +856,7 @@ struct SupplementPositionSheet: View {
                                 Text(tr("剩余总成本", "Total Cost")).tag("total")
                                 Text(tr("含费均价", "Avg Cost")).tag("avg")
                             }.labelsHidden().frame(width: 110)
-                            TextField("8458.80", text: $costValue)
+                            PortfolioPrivateField("10000.00", text: $costValue)
                         }
                     }
                 }
@@ -853,11 +864,11 @@ struct SupplementPositionSheet: View {
 
             HStack {
                 Text(tr("备注", "Note")).frame(width: 110, alignment: .leading)
-                TextField(tr("可选", "Optional"), text: $note)
+                PortfolioPrivateField(tr("可选", "Optional"), text: $note)
             }
 
             if !errorMessage.isEmpty {
-                Text(errorMessage).font(.callout).foregroundStyle(.red)
+                Text(amountsHidden ? tr("操作未完成", "Could not complete the operation") : errorMessage).font(.callout).foregroundStyle(.red)
             }
 
             Spacer()
@@ -981,6 +992,7 @@ private struct SplitRowDraft: Identifiable {
 
 @MainActor
 struct SplitManualSheet: View {
+    @AppStorage(PortfolioPrivacy.preference) private var amountsHidden = false
     @ObservedObject var feed: Feed
     let english: Bool
     let position: PositionSnapshot
@@ -997,6 +1009,7 @@ struct SplitManualSheet: View {
             HStack {
                 Text(tr("拆分明细替换汇总: ", "Split Summary: ") + position.name).font(.headline)
                 Spacer()
+                PortfolioAmountsEye(english: english)
                 Button(tr("关闭", "Close"), action: onDone)
             }
             Text(tr("拆分后将用以下明细替换原汇总持仓，原汇总不会重复计入总资产。",
@@ -1009,9 +1022,9 @@ struct SplitManualSheet: View {
                         HStack(spacing: 6) {
                             TextField(tr("基金/标的名称", "Name"), text: $row.name)
                             TextField(tr("代码(可选)", "Code(opt)"), text: $row.code).frame(width: 80)
-                            TextField(tr("份额(可选)", "Shares(opt)"), text: $row.shares).frame(width: 82)
-                            TextField(tr("无份额时填市值", "MV if no shares"), text: $row.manualMV).frame(width: 100)
-                            TextField(tr("成本", "Cost"), text: $row.cost).frame(width: 90)
+                            PortfolioPrivateField(tr("份额(可选)", "Shares(opt)"), text: $row.shares).frame(width: 82)
+                            PortfolioPrivateField(tr("无份额时填市值", "MV if no shares"), text: $row.manualMV).frame(width: 100)
+                            PortfolioPrivateField(tr("成本", "Cost"), text: $row.cost).frame(width: 90)
                             Button {
                                 if rows.count > 1 { rows.removeAll { $0.id == row.id } }
                             } label: { Image(systemName: "minus.circle") }
@@ -1027,7 +1040,7 @@ struct SplitManualSheet: View {
             }
 
             if !errorMessage.isEmpty {
-                Text(errorMessage).font(.callout).foregroundStyle(.red)
+                Text(amountsHidden ? tr("操作未完成", "Could not complete the operation") : errorMessage).font(.callout).foregroundStyle(.red)
             }
 
             HStack {
@@ -1072,6 +1085,7 @@ struct SplitManualSheet: View {
 
 @MainActor
 struct NetInvestedSheet: View {
+    @AppStorage(PortfolioPrivacy.preference) private var amountsHidden = false
     @ObservedObject var feed: Feed
     let english: Bool
     let initialKnown: Bool
@@ -1098,15 +1112,19 @@ struct NetInvestedSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(tr("期初累计净投入", "Opening Net Invested")).font(.headline)
+            HStack {
+                Text(tr("期初累计净投入", "Opening Net Invested")).font(.headline)
+                Spacer()
+                PortfolioAmountsEye(english: english)
+            }
             Toggle(tr("已知期初累计净投入 (CNY)", "Known opening net invested (CNY)"), isOn: $known)
             if known {
-                TextField("308070.07", text: $amount)
+                PortfolioPrivateField("100000.00", text: $amount)
             } else {
                 Text(tr("未知时总投入资产将显示「待补录」", "Displayed as Pending when unknown")).font(.caption).foregroundStyle(.secondary)
             }
-            TextField(tr("备注（可选）", "Note (optional)"), text: $note)
-            if !errorMessage.isEmpty { Text(errorMessage).font(.callout).foregroundStyle(.red) }
+            PortfolioPrivateField(tr("备注（可选）", "Note (optional)"), text: $note)
+            if !errorMessage.isEmpty { Text(amountsHidden ? tr("操作未完成", "Could not complete the operation") : errorMessage).font(.callout).foregroundStyle(.red) }
             HStack {
                 Spacer()
                 Button(tr("取消", "Cancel"), action: onDone).disabled(busy)
@@ -1133,6 +1151,7 @@ struct NetInvestedSheet: View {
 
 @MainActor
 struct LedgerSheet: View {
+    @AppStorage(PortfolioPrivacy.preference) private var amountsHidden = false
     @ObservedObject var feed: Feed
     let english: Bool
     let upIsRed: Bool
@@ -1157,11 +1176,12 @@ struct LedgerSheet: View {
                     Text(tr("全部账户", "All Accounts")).tag("")
                     ForEach(accounts, id: \.self) { Text($0).tag($0) }
                 }.frame(width: 150)
+                PortfolioAmountsEye(english: english)
                 Button(tr("关闭", "Close"), action: onClose)
             }
 
             if !errorMessage.isEmpty {
-                Text(errorMessage).font(.callout).foregroundStyle(.red)
+                Text(amountsHidden ? tr("操作未完成", "Could not complete the operation") : errorMessage).font(.callout).foregroundStyle(.red)
             }
 
             if txs.isEmpty {
@@ -1186,32 +1206,32 @@ struct LedgerSheet: View {
                                     HStack(spacing: 10) {
                                         Text(tr("已知时间: ", "Time: ") + (tx.occurredAt.isEmpty ? tr("待补", "Unknown") : tx.occurredAt))
                                         Text(tr("录入: ", "Recorded: ") + tx.recordedAt)
-                                        if let q = tx.quantity, let p = tx.price {
+                                        if !amountsHidden, let q = tx.quantity, let p = tx.price {
                                             Text("\(PortfolioFormat.shares(q)) × \(PortfolioFormat.price(p, decimals: 3)) \(tx.currency)")
                                         }
-                                        if let f = tx.fee, f > 0 {
+                                        if !amountsHidden, let f = tx.fee, f > 0 {
                                             Text(tr("费 ", "Fee ") + PortfolioFormat.amount(f))
                                         }
-                                        if let fx = tx.fxRate {
+                                        if !amountsHidden, let fx = tx.fxRate {
                                             Text(String(format: "FX %.4f", fx))
                                         }
                                     }
                                     .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
-                                    if let note = tx.note, !note.isEmpty {
+                                    if !amountsHidden, let note = tx.note, !note.isEmpty {
                                         Text(note).font(.caption2).foregroundStyle(.secondary)
                                     }
                                 }
                                 Spacer()
                                 VStack(alignment: .trailing, spacing: 2) {
                                     if let d = tx.cashDeltaOrig {
-                                        Text(PortfolioFormat.amount(d, signed: true) + " \(tx.currency)")
+                                        Text(PortfolioPrivacy.display(PortfolioFormat.amount(d, signed: true), hidden: amountsHidden) + " \(tx.currency)")
                                             .font(.callout.monospacedDigit())
-                                            .foregroundStyle(changeTint(d, upIsRed))
+                                            .foregroundStyle(amountsHidden ? .secondary : changeTint(d, upIsRed))
                                     }
                                     if let r = tx.realizedPnlCny ?? tx.realizedPnlOrig {
-                                        Text(tr("已实现 ", "Realized ") + PortfolioFormat.amount(r, signed: true))
+                                        Text(tr("已实现 ", "Realized ") + PortfolioPrivacy.display(PortfolioFormat.amount(r, signed: true), hidden: amountsHidden))
                                             .font(.caption2.monospacedDigit())
-                                            .foregroundStyle(changeTint(r, upIsRed))
+                                            .foregroundStyle(amountsHidden ? .secondary : changeTint(r, upIsRed))
                                     }
                                     HStack(spacing: 6) {
                                         if tx.editable {
@@ -1242,6 +1262,7 @@ struct LedgerSheet: View {
 
 @MainActor
 struct EditTransactionSheet: View {
+    @AppStorage(PortfolioPrivacy.preference) private var amountsHidden = false
     @ObservedObject var feed: Feed
     let english: Bool
     let upIsRed: Bool
@@ -1286,6 +1307,7 @@ struct EditTransactionSheet: View {
             HStack {
                 Text(tr("交易纠错重算", "Correct & Recalculate Transaction") + " · \(tx.typeLabel)").font(.headline)
                 Spacer()
+                PortfolioAmountsEye(english: english)
                 Button(tr("返回", "Back"), action: onDone)
             }
             Text(tr("保存前将按时间和稳定次序重算全部后续交易，若后续现金或份额不足则拒绝保存。",
@@ -1303,40 +1325,40 @@ struct EditTransactionSheet: View {
             if tx.type == "buy" || tx.type == "sell" {
                 HStack {
                     Text(tr("数量", "Quantity")).frame(width: 90, alignment: .leading)
-                    TextField("", text: $quantity)
+                    PortfolioPrivateField("", text: $quantity)
                     Text(tr("单价", "Price"))
-                    TextField("", text: $price)
+                    PortfolioPrivateField("", text: $price)
                 }
                 HStack {
                     Text(tr("费用", "Fee")).frame(width: 90, alignment: .leading)
-                    TextField("", text: $fee)
+                    PortfolioPrivateField("", text: $fee)
                 }
             } else {
                 HStack {
                     Text(tr("金额", "Amount")).frame(width: 90, alignment: .leading)
-                    TextField("", text: $amount)
+                    PortfolioPrivateField("", text: $amount)
                 }
             }
             if tx.currency == "USD" {
                 HStack {
                     Text(tr("汇率", "FX Rate")).frame(width: 90, alignment: .leading)
-                    TextField("", text: $fxRate)
+                    PortfolioPrivateField("", text: $fxRate)
                 }
             }
             HStack {
                 Text(tr("纠错说明", "Reason")).frame(width: 90, alignment: .leading)
-                TextField(tr("可选", "Optional"), text: $correctionNote)
+                PortfolioPrivateField(tr("可选", "Optional"), text: $correctionNote)
             }
 
             if let p = preview {
                 Text(p.valid
-                     ? tr("校验通过：现金将变为 ", "Valid: cash becomes ") + PortfolioFormat.amount(p.cashAfter) + " \(p.currency)"
-                     : (p.error ?? tr("重算校验失败", "Recalculation failed")))
+                     ? tr("校验通过 · 更新后现金 ", "Valid · Updated cash ") + PortfolioPrivacy.display(PortfolioFormat.amount(p.cashAfter), hidden: amountsHidden) + " \(p.currency)"
+                     : ((amountsHidden ? nil : p.error) ?? tr("重算校验失败", "Recalculation failed")))
                 .font(.callout)
                 .foregroundStyle(p.valid ? .green : .red)
             }
             if !errorMessage.isEmpty {
-                Text(errorMessage).font(.callout).foregroundStyle(.red)
+                Text(amountsHidden ? tr("操作未完成", "Could not complete the operation") : errorMessage).font(.callout).foregroundStyle(.red)
             }
 
             Spacer()

@@ -91,6 +91,32 @@ func (w IntradayWindow) Fraction(stamp int64) float64 {
 type IntradayQuery struct {
 	IntradayWindow
 	symbol, tencentCode string
+	retryAfter          time.Duration
+}
+
+const yahooIntradayBar = 2 * time.Minute
+
+// YahooLastCompleteBar reads a close at or before a boundary. Yahoo stamps
+// each bar at its start, so a bar starting at the boundary belongs after it.
+func (c *IntradayClient) YahooLastCompleteBar(symbol string, boundary time.Time) (IntradayPoint, bool) {
+	query := IntradayQuery{
+		IntradayWindow: IntradayWindow{boundary.Add(-IntradayGapSeconds * time.Second).Unix(), boundary.Unix() - 1},
+		symbol:         symbol,
+		retryAfter:     5 * time.Minute,
+	}
+	bars, _ := c.Request(query)
+	return lastCompleteYahooBar(bars, boundary)
+}
+
+func lastCompleteYahooBar(bars []IntradayPoint, boundary time.Time) (IntradayPoint, bool) {
+	for i := len(bars) - 1; i >= 0; i-- {
+		bar := bars[i]
+		bar.Time += int64(yahooIntradayBar / time.Second)
+		if bar.Time <= boundary.Unix() {
+			return bar, true
+		}
+	}
+	return IntradayPoint{}, false
 }
 
 func IntradayFor(q Quote, window IntradayWindow) (IntradayQuery, bool) {
@@ -274,13 +300,17 @@ func (c *IntradayClient) Request(q IntradayQuery) ([]IntradayPoint, bool) {
 		c.entries = make(map[IntradayQuery]intradayEntry)
 	}
 	c.entries[q] = intradayEntry{}
+	ttl := q.retryAfter
+	if ttl <= 0 {
+		ttl = intradayTTL
+	}
 	go func() {
 		points := c.fetch(c.ctx, q)
-		expires := time.Now().Add(intradayTTL)
+		expires := time.Now().Add(ttl)
 		c.mu.Lock()
 		c.entries[q] = intradayEntry{points, expires}
 		c.mu.Unlock()
-		time.AfterFunc(intradayTTL, func() {
+		time.AfterFunc(ttl, func() {
 			c.mu.Lock()
 			defer c.mu.Unlock()
 			if c.entries[q].expires == expires {

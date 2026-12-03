@@ -408,6 +408,7 @@ func (s *Service) ImportOpeningApply(raw []byte, confirmIfExisting bool) (Import
 	}
 
 	nowStr := FormatSortableTime(s.nowFn())
+	preLedger := cloneLedger(s.ledger)
 	candidate := cloneLedger(s.ledger)
 	if candidate.Opening.ImportedAt == "" {
 		candidate.Opening.ImportedAt = nowStr
@@ -506,6 +507,7 @@ func (s *Service) ImportOpeningApply(raw []byte, confirmIfExisting bool) (Import
 	if err := s.commitLocked(candidate); err != nil {
 		return preview, err
 	}
+	s.syncHistoryAfterMutationLocked(preLedger, "", nil, "")
 	return preview, nil
 }
 
@@ -658,6 +660,21 @@ func (s *Service) previewTxLocked(base Ledger, tx Transaction, isEdit bool) Muta
 	return out
 }
 
+func earliestBeijingDateStr(times ...string) string {
+	earliest := ""
+	for _, raw := range times {
+		t, err := ParseTimeFlexible(raw)
+		if err != nil {
+			continue
+		}
+		d := ToBeijingDate(t)
+		if earliest == "" || d < earliest {
+			earliest = d
+		}
+	}
+	return earliest
+}
+
 func (s *Service) ApplyTransaction(tx Transaction) (TransactionView, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -675,6 +692,7 @@ func (s *Service) ApplyTransaction(tx Transaction) (TransactionView, error) {
 	}
 	tx.RecordedAt = nowStr
 
+	preLedger := cloneLedger(s.ledger)
 	candidate := cloneLedger(s.ledger)
 	if strings.TrimSpace(tx.ID) != "" {
 		for _, existing := range candidate.Transactions {
@@ -700,6 +718,7 @@ func (s *Service) ApplyTransaction(tx Transaction) (TransactionView, error) {
 	if err := s.commitLocked(candidate); err != nil {
 		return TransactionView{}, err
 	}
+	s.syncHistoryAfterMutationLocked(preLedger, earliestBeijingDateStr(tx.OccurredAt), &tx, "")
 	state, _ := Replay(s.ledger)
 	for _, tv := range state.TxViews {
 		if tv.ID == tx.ID {
@@ -719,6 +738,7 @@ func (s *Service) ApplyEditTransaction(tx Transaction) (TransactionView, error) 
 		return TransactionView{}, fmt.Errorf("缺少待纠错交易 ID")
 	}
 	nowStr := FormatSortableTime(s.nowFn())
+	preLedger := cloneLedger(s.ledger)
 	candidate := cloneLedger(s.ledger)
 	idx := -1
 	for i := range candidate.Transactions {
@@ -776,6 +796,7 @@ func (s *Service) ApplyEditTransaction(tx Transaction) (TransactionView, error) 
 	if err := s.commitLocked(candidate); err != nil {
 		return TransactionView{}, err
 	}
+	s.syncHistoryAfterMutationLocked(preLedger, earliestBeijingDateStr(prev.OccurredAt, tx.OccurredAt), &tx, tx.ID)
 	state, _ := Replay(s.ledger)
 	for _, tv := range state.TxViews {
 		if tv.ID == tx.ID {
@@ -791,6 +812,7 @@ func (s *Service) DeleteTransaction(txID string) error {
 	if s.loadErr != "" {
 		return errors.New(s.loadErr)
 	}
+	preLedger := cloneLedger(s.ledger)
 	candidate := cloneLedger(s.ledger)
 	idx := -1
 	for i, tx := range candidate.Transactions {
@@ -820,7 +842,20 @@ func (s *Service) DeleteTransaction(txID string) error {
 		Status:     "已撤销",
 		Note:       fmt.Sprintf("撤销原记录 %s (%s)", removed.ID, txTypeLabel(removed.Type)),
 	})
-	return s.commitLocked(candidate)
+	if err := s.commitLocked(candidate); err != nil {
+		return err
+	}
+	s.syncHistoryAfterMutationLocked(preLedger, earliestBeijingDateStr(removed.OccurredAt), nil, txID)
+	return nil
+}
+
+func (s *Service) commitAndSyncAllLocked(candidate Ledger) error {
+	preLedger := cloneLedger(s.ledger)
+	if err := s.commitLocked(candidate); err != nil {
+		return err
+	}
+	s.syncHistoryAfterMutationLocked(preLedger, "", nil, "")
+	return nil
 }
 
 func (s *Service) DeletePosition(req DeletePositionRequest) error {
@@ -901,7 +936,7 @@ func (s *Service) DeletePosition(req DeletePositionRequest) error {
 		Status:     "已删除持仓",
 		Note:       note,
 	})
-	return s.commitLocked(candidate)
+	return s.commitAndSyncAllLocked(candidate)
 }
 
 func archiveManualValuationsLocked(nextSeq func(*Ledger) int64, candidate *Ledger, account string, symbolKeys []string, displayName, status, noteFmt string) {
@@ -1168,7 +1203,7 @@ func (s *Service) SupplementOpeningPosition(req SupplementRequest) error {
 		Status:     "期初补录",
 		Note:       note,
 	})
-	return s.commitLocked(candidate)
+	return s.commitAndSyncAllLocked(candidate)
 }
 
 func (s *Service) SetOpeningNetInvested(known bool, amount string, note string) error {
@@ -1211,7 +1246,21 @@ func (s *Service) SetOpeningNetInvested(known bool, amount string, note string) 
 		Status:     "净投入更新",
 		Note:       msg,
 	})
-	return s.commitLocked(candidate)
+	// This changes the account return basis only. Stored market valuations
+	// and today's intraday samples are still valid.
+	previousRevision := s.ledger.Revision
+	if err := s.commitLocked(candidate); err != nil {
+		return err
+	}
+	if s.history != nil {
+		today := ToBeijingDate(s.nowFn())
+		if day, ok := s.history.Days[today]; ok && day.LedgerRevision == previousRevision {
+			day.LedgerRevision = s.ledger.Revision
+			s.history.Days[today] = day
+			s.historyDirty = true
+		}
+	}
+	return nil
 }
 
 func (s *Service) SplitManualPosition(req SplitManualRequest) error {
@@ -1361,7 +1410,7 @@ func (s *Service) SplitManualPosition(req SplitManualRequest) error {
 		Status:     "已拆分替换",
 		Note:       fmt.Sprintf("将汇总持仓「%s」拆分为 %d 笔明细（原汇总已移除，仅计一次）", orig.Name, len(replacements)),
 	})
-	return s.commitLocked(candidate)
+	return s.commitAndSyncAllLocked(candidate)
 }
 
 func (s *Service) AddOpeningDirect(req AddOpeningRequest) error {
@@ -1574,5 +1623,5 @@ func (s *Service) AddOpeningDirect(req AddOpeningRequest) error {
 		})
 	}
 
-	return s.commitLocked(candidate)
+	return s.commitAndSyncAllLocked(candidate)
 }

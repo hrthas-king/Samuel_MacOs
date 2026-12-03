@@ -153,6 +153,8 @@ func EvaluateLedger(ledger Ledger, now time.Time, quotes map[string]QuoteInput, 
 	valuedPositionsMVCNY := zeroRat()
 	valuedPositionsCostCNY := zeroRat()
 	valuedUnrealizedCNY := zeroRat()
+	dailyUnrealizedCNY := zeroRat()
+	dailyUnrealizedComplete := true
 
 	var missingReasons []string
 	seenReason := make(map[string]bool)
@@ -282,15 +284,24 @@ func EvaluateLedger(ledger Ledger, now time.Time, quotes map[string]QuoteInput, 
 			shF := RatFloat(cp.SharesRat)
 			ps.Shares = &shF
 			ps.SharesText = FormatPlain(cp.SharesRat, 4)
+			var costBasis *big.Rat
+			switch {
+			case cp.CostOrig != "":
+				costBasis = cp.CostOrigRat
+			case cp.Currency == "CNY" && cp.CostCNYKnown:
+				costBasis = cp.CostCNYRat
+			case cp.HasPostOpeningBuy:
+				costBasis = cp.CostOrigRat
+			}
+			if costBasis != nil {
+				avg := RatFloat(new(big.Rat).Quo(costBasis, cp.SharesRat))
+				ps.AvgCostOrig = &avg
+			}
 		}
 		if cp.CostOrig != "" || cp.SharesKnown || cp.SnapshotPnLRat != nil {
 			cF := RatFloatRounded(cp.CostOrigRat, 2)
 			ps.CostOrig = &cF
 			ps.CostOrigText = FormatFixed(cp.CostOrigRat, 2)
-			if cp.SharesKnown && cp.SharesRat.Sign() > 0 {
-				avg := RatFloat(new(big.Rat).Quo(cp.CostOrigRat, cp.SharesRat))
-				ps.AvgCostOrig = &avg
-			}
 		} else {
 			ps.CostOrigText = "—"
 		}
@@ -357,12 +368,13 @@ func EvaluateLedger(ledger Ledger, now time.Time, quotes map[string]QuoteInput, 
 		}
 
 		// Compute MV in original currency based on valuationMode
-		var mvOrigRat *big.Rat
+		var mvOrigRat, valuationPrice *big.Rat
 		switch cp.ValuationMode {
 		case ModeLive:
 			if qInput != nil && qInput.Price > 0 && cp.SharesKnown {
 				pRat, err := RatFromFloat(qInput.Price)
 				if err == nil {
+					valuationPrice = pRat
 					mvOrigRat = new(big.Rat).Mul(cp.SharesRat, pRat)
 					ps.ValuedAt = ps.QuoteTime
 					switch qInput.Status {
@@ -394,6 +406,7 @@ func EvaluateLedger(ledger Ledger, now time.Time, quotes map[string]QuoteInput, 
 			if qInput != nil && qInput.Price > 0 && cp.BenchmarkMVRat != nil && cp.BenchmarkPriceRat != nil {
 				pRat, err := RatFromFloat(qInput.Price)
 				if err == nil {
+					valuationPrice = pRat
 					mvOrigRat = new(big.Rat).Quo(new(big.Rat).Mul(cp.BenchmarkMVRat, pRat), cp.BenchmarkPriceRat)
 					ps.ValuedAt = ps.QuoteTime
 					switch {
@@ -481,6 +494,18 @@ func EvaluateLedger(ledger Ledger, now time.Time, quotes map[string]QuoteInput, 
 			aa.valuedTotalCNY.Add(aa.valuedTotalCNY, mvCNYRat)
 			valuedPositionsMVCNY.Add(valuedPositionsMVCNY, mvCNYRat)
 
+			if valuationPrice != nil && qInput.ChangeBase > 0 {
+				if base, err := RatFromFloat(qInput.ChangeBase); err == nil {
+					// Market value divided by price gives the exposure used for both live and benchmark holdings.
+					exposure := new(big.Rat).Quo(mvCNYRat, valuationPrice)
+					priceMove := new(big.Rat).Sub(valuationPrice, base)
+					dayPnL := new(big.Rat).Mul(exposure, priceMove)
+					value := RatFloatRounded(dayPnL, 2)
+					ps.DailyUnrealizedCNY = &value
+					dailyUnrealizedCNY.Add(dailyUnrealizedCNY, dayPnL)
+				}
+			}
+
 			if cp.CostCNYKnown {
 				uCNYRat := new(big.Rat).Sub(mvCNYRat, cp.CostCNYRat)
 				uCNY := RatFloatRounded(uCNYRat, 2)
@@ -508,6 +533,7 @@ func EvaluateLedger(ledger Ledger, now time.Time, quotes map[string]QuoteInput, 
 			snap.Summary.UnrealizedPending = true
 		}
 
+		dailyUnrealizedComplete = dailyUnrealizedComplete && ps.DailyUnrealizedCNY != nil
 		posMVRats = append(posMVRats, mvCNYRat)
 		snap.Positions = append(snap.Positions, ps)
 	}
@@ -552,18 +578,19 @@ func EvaluateLedger(ledger Ledger, now time.Time, quotes map[string]QuoteInput, 
 			snap.Summary.UnrealizedReturnPct = &pct
 		}
 	}
+	if dailyUnrealizedComplete {
+		v := RatFloatRounded(dailyUnrealizedCNY, 2)
+		snap.Summary.DailyUnrealizedCNY = &v
+	}
 
 	// Total Loss = NetInvested - TotalAssets
 	// Closed Loss = NetInvested - TotalAssets - (-CurrentUnrealizedPnL) = TotalLoss + CurrentUnrealizedPnL
 	if netTotalRat != nil && !snap.Summary.TotalAssetsPending {
-		totalLossRat := new(big.Rat).Sub(netTotalRat, valuedTotalAssets)
+		gain, returnPct := accountGain(valuedTotalAssets, netTotalRat)
+		totalLossRat := new(big.Rat).Neg(gain)
 		tl := RatFloatRounded(totalLossRat, 2)
 		snap.Summary.TotalLossCNY = &tl
-		if netTotalRat.Sign() > 0 {
-			totalPnLRat := new(big.Rat).Neg(totalLossRat)
-			retPct := RatFloat(new(big.Rat).Mul(new(big.Rat).Quo(totalPnLRat, netTotalRat), rat100))
-			snap.Summary.TotalReturnPct = &retPct
-		}
+		snap.Summary.TotalReturnPct = returnPct
 		if !snap.Summary.UnrealizedPending {
 			closedLossRat := new(big.Rat).Add(totalLossRat, valuedUnrealizedCNY)
 			cl := RatFloatRounded(closedLossRat, 2)

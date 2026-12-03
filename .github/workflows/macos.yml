@@ -45,13 +45,13 @@ jobs:
           if [[ "$RELEASE_REF" == macos-v* ]]; then version="${RELEASE_REF#macos-v}"; fi
           bash scripts/build-macos.sh "$version"
           temp="$(mktemp -d)"
-          ditto -x -k "dist/Samuel-$version-macos-universal.zip" "$temp"
-          codesign --verify --deep --strict "$temp/Samuel.app"
-          python3 scripts/check-macos-bundle.py "$temp/Samuel.app" "$version"
+          ditto -x -k "dist/Samuel-Finance-$version-macos-universal.zip" "$temp"
+          codesign --verify --deep --strict "$temp/Samuel Finance.app"
+          python3 scripts/check-macos-bundle.py "$temp/Samuel Finance.app" "$version"
           (cd dist && shasum -a 256 *.zip > SHA256SUMS-macos.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: Samuel-macOS-universal
+          name: Samuel-Finance-macOS-universal
           path: |
             dist/*.zip
             dist/SHA256SUMS-macos.txt
@@ -67,7 +67,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: Samuel-macOS-universal
+          name: Samuel-Finance-macOS-universal
           path: release
       - name: Publish the macOS release
         env:
@@ -79,10 +79,10 @@ jobs:
           notes_file="docs/releases/${RELEASE_TAG}.md"
           if [[ -f "$notes_file" ]]; then
             gh release create "$RELEASE_TAG" release/*.zip release/SHA256SUMS-macos.txt \
-              --verify-tag --title "Samuel ${RELEASE_TAG#macos-v} for macOS" \
+              --verify-tag --latest --title "Samuel Finance v${RELEASE_TAG#macos-v}" \
               --notes-file "$notes_file"
           else
             gh release create "$RELEASE_TAG" release/*.zip release/SHA256SUMS-macos.txt \
-              --verify-tag --title "Samuel ${RELEASE_TAG#macos-v} for macOS" \
-              --notes "Universal build for Apple Silicon and Intel Macs running macOS 13 or later. Unzip Samuel.app and move it to Applications. Click Samuel in the menu bar to open quotes and charts. The app is ad-hoc signed and has not been notarized by Apple."
+              --verify-tag --latest --title "Samuel Finance v${RELEASE_TAG#macos-v}" \
+              --notes "Universal build for Apple Silicon and Intel Macs running macOS 13 or later. Unzip Samuel Finance.app and move it to Applications. Click the menu bar quotes to open quotes and charts. The app is ad-hoc signed and has not been notarized by Apple."
           fi

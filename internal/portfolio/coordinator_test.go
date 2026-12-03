@@ -62,6 +62,15 @@ func TestCoordinatorQuotesFXCachingSessionAndFreeze(t *testing.T) {
 	if snap.Positions[1].QuoteStatus != QuoteClosedValid {
 		t.Fatalf("expected closed_latest for 159632, got %q", snap.Positions[1].QuoteStatus)
 	}
+	if got := snap.Positions[0].DailyUnrealizedCNY; got == nil || *got != 72 {
+		t.Fatalf("pre-market USD daily P&L = %v, want 72 CNY", got)
+	}
+	if got := snap.Positions[1].DailyUnrealizedCNY; got == nil || *got != 100 {
+		t.Fatalf("closed ETF daily P&L = %v, want 100 CNY", got)
+	}
+	if got := snap.Summary.DailyUnrealizedCNY; got == nil || *got != 172 {
+		t.Fatalf("daily P&L total = %v, want 172 CNY", got)
+	}
 
 	// Out-of-order epoch must be discarded
 	coord.ResetInFlight()
@@ -78,6 +87,9 @@ func TestCoordinatorQuotesFXCachingSessionAndFreeze(t *testing.T) {
 	}
 	if offlineSnap.Positions[0].QuoteStatus != QuoteCached || !strings.Contains(offlineSnap.Positions[0].QuoteSession, "盘前") {
 		t.Fatalf("prior session label lost on cached quote: %+v", offlineSnap.Positions[0])
+	}
+	if got := offlineSnap.Summary.DailyUnrealizedCNY; got == nil || *got != 172 {
+		t.Fatalf("daily P&L on cached quotes = %v, want 172 CNY", got)
 	}
 
 	// Pin export of offlineSnap, then push recovery update -> pinned stays frozen!

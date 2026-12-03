@@ -116,7 +116,9 @@ struct PortfolioView: View {
     @ObservedObject var aiStore: PortfolioAIStore
     let hostWindow: () -> NSWindow?
 
+    @AppStorage(PortfolioPrivacy.preference) private var amountsHidden = false
     @ViewState private var activeSheet: PortfolioSheet?
+    @ViewState private var todayCurveRequest = 0
     @ViewState private var selectedRowID: String?
     @ViewState private var bannerMessage: String?
     @ViewState private var bannerError: String?
@@ -129,6 +131,9 @@ struct PortfolioView: View {
     private var english: Bool { feed.frame?.language == "en" }
     private var upIsRed: Bool { feed.frame?.upIsRed ?? false }
     private func tr(_ zh: String, _ en: String) -> String { english ? en : zh }
+    private func privateValue(_ value: @autoclosure () -> String) -> String {
+        PortfolioPrivacy.display(value(), hidden: amountsHidden)
+    }
 
     var body: some View {
         let snap = feed.portfolio
@@ -136,15 +141,11 @@ struct PortfolioView: View {
             header(snap)
             banners(snap)
             if let snap {
-                summaryCards(snap)
                 if snap.isEmpty {
+                    summaryCards(snap)
                     emptyOnboarding
                 } else {
-                    if snap.accounts.count >= 2 {
-                        accountBar(snap)
-                    }
-                    holdingsTable(snap)
-                    inspectorBar(snap)
+                    portfolioContent(snap)
                 }
             } else {
                 VStack(spacing: 10) {
@@ -200,6 +201,39 @@ struct PortfolioView: View {
         }
     }
 
+    private func portfolioContent(_ snap: PortfolioSnapshot) -> some View {
+        GeometryReader { geometry in
+            let compact = geometry.size.height < 570
+            ScrollViewReader { scroll in
+                VStack(alignment: .leading, spacing: 12) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            PortfolioPerformanceView(perf: snap.performance, upIsRed: upIsRed, en: english,
+                                                     amountsHidden: amountsHidden, compact: compact, todayRequest: todayCurveRequest)
+                                .id("portfolio-return-curve")
+                            summaryCards(snap)
+                            if snap.accounts.count >= 2 {
+                                accountBar(snap)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(minHeight: 120, maxHeight: compact ? .infinity : 430)
+                    .layoutPriority(1)
+                    holdingsTable(snap) {
+                        todayCurveRequest += 1
+                        scroll.scrollTo("portfolio-return-curve", anchor: .top)
+                    }
+                    .frame(minHeight: 170)
+                    inspectorBar(snap)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .layoutPriority(2)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
     // MARK: - Header
 
     private func header(_ snap: PortfolioSnapshot?) -> some View {
@@ -246,6 +280,8 @@ struct PortfolioView: View {
             }
             Spacer(minLength: 8)
             HStack(spacing: 8) {
+                PortfolioAmountsEye(english: english)
+
                 Button {
                     activeSheet = .aiSummary
                 } label: {
@@ -258,8 +294,8 @@ struct PortfolioView: View {
                         Label(tr("AI 总结", "AI Summary"), systemImage: "sparkles")
                     }
                 }
-                .help(tr("结合宏观趋势、恐慌指数、利率通胀与公司财报新闻深度分析持仓",
-                         "Analyze portfolio against macro trend, fear index, rates/inflation, earnings & news"))
+                .help(tr("分析当日持仓表现、宏观趋势及财报新闻",
+                         "Analyze today's portfolio performance, the market and earnings news"))
                 .disabled(snap == nil || snap?.isEmpty == true)
 
                 Button {
@@ -344,6 +380,30 @@ struct PortfolioView: View {
             .padding(10)
             .background(Color.red.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
         }
+        if let hErr = snap?.historyError, !hErr.isEmpty {
+            HStack(spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                Text(hErr).font(.callout)
+                Spacer()
+                Button(tr("备份并重建收益历史", "Backup & Reset History")) {
+                    Task {
+                        do {
+                            let rep = try await feed.portfolioCall("portfolio_reset_corrupt_history")
+                            if rep.ok {
+                                bannerMessage = tr("已备份损坏历史文件至: ", "Backed up corrupt history to: ") + (rep.backupPath ?? "")
+                                bannerError = nil
+                            } else {
+                                bannerError = rep.error
+                            }
+                        } catch {
+                            bannerError = error.localizedDescription
+                        }
+                    }
+                }
+            }
+            .padding(10)
+            .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+        }
         if let msg = bannerMessage {
             HStack(spacing: 8) {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
@@ -364,7 +424,7 @@ struct PortfolioView: View {
         if let err = bannerError {
             HStack(spacing: 8) {
                 Image(systemName: "xmark.octagon.fill").foregroundStyle(.red)
-                Text(err).font(.callout)
+                Text(amountsHidden ? tr("操作未完成", "Could not complete the operation") : err).font(.callout)
                 Spacer()
                 Button { bannerError = nil } label: { Image(systemName: "xmark") }.buttonStyle(.plain)
             }
@@ -393,7 +453,7 @@ struct PortfolioView: View {
             // Card 1: Total Net Invested
             summaryCard(
                 title: tr("总投入资产（累计净投入）", "Total Invested (Net)"),
-                value: sum.netInvestedKnown ? PortfolioFormat.amount(sum.netInvestedCny) : tr("待补录", "Pending"),
+                value: privateValue(sum.netInvestedKnown ? PortfolioFormat.amount(sum.netInvestedCny) : tr("待补录", "Pending")),
                 valueColor: sum.netInvestedKnown ? .primary : .secondary,
                 subtitle: sum.netInvestedKnown ? tr("期初净投入 + 外部出入金", "Opening + net external flows") : tr("点击补充期初累计净投入", "Click to enter opening net invested"),
                 action: {
@@ -404,18 +464,18 @@ struct PortfolioView: View {
             // Card 2: Total Assets
             let totalSub: String = {
                 if sum.totalAssetsPending {
-                    return tr("已估值部分: ", "Valued portion: ") + PortfolioFormat.amount(sum.valuedTotalAssetsCny)
+                    return tr("已估值部分 ", "Valued portion ") + privateValue(PortfolioFormat.amount(sum.valuedTotalAssetsCny))
                 }
                 if !snap.accounts.isEmpty {
                     return snap.accounts.prefix(3).map {
-                        "\($0.account) \(PortfolioFormat.amount($0.totalAssetsCny))"
+                        "\($0.account) \(privateValue(PortfolioFormat.amount($0.totalAssetsCny)))"
                     }.joined(separator: " · ")
                 }
                 return tr("含全部账户持仓与现金", "All accounts holdings + cash")
             }()
             summaryCard(
                 title: tr("当前总资产", "Total Assets"),
-                value: sum.totalAssetsPending ? tr("待估值", "Pending") : PortfolioFormat.amount(sum.totalAssetsCny),
+                value: privateValue(sum.totalAssetsPending ? tr("待估值", "Pending") : PortfolioFormat.amount(sum.totalAssetsCny)),
                 valueColor: sum.totalAssetsPending ? .orange : .primary,
                 subtitle: totalSub,
                 highlighted: true
@@ -423,6 +483,7 @@ struct PortfolioView: View {
 
             // Card 3: Cash
             let cashSub: String = {
+                if amountsHidden { return "" }
                 var parts: [String] = []
                 let totalCNY = snap.accounts.reduce(0.0) { $0 + $1.cashCny }
                 let totalUSD = snap.accounts.reduce(0.0) { $0 + $1.cashUsd }
@@ -436,7 +497,7 @@ struct PortfolioView: View {
             }()
             summaryCard(
                 title: tr("现金", "Cash"),
-                value: sum.cashTotalCny == nil ? tr("待估值", "Pending") : PortfolioFormat.amount(sum.cashTotalCny),
+                value: privateValue(sum.cashTotalCny == nil ? tr("待估值", "Pending") : PortfolioFormat.amount(sum.cashTotalCny)),
                 valueColor: sum.cashTotalCny == nil ? .orange : .primary,
                 subtitle: cashSub.isEmpty ? tr("可用资金余额", "Available cash") : cashSub
             )
@@ -452,20 +513,20 @@ struct PortfolioView: View {
             let pnlSub: String = {
                 var items: [String] = []
                 if let ret = sum.unrealizedReturnPct {
-                    items.append(tr("收益率 ", "Return ") + PortfolioFormat.percent(ret, signed: true))
+                    items.append(tr("浮动收益率 ", "Unrealized Return ") + PortfolioFormat.percent(ret, signed: true))
                 }
                 if let cost = sum.positionsCostCny {
-                    items.append((sum.hasInferredSnapshotCost ? tr("推算成本 ", "Inferred ") : tr("成本 ", "Cost ")) + PortfolioFormat.amount(cost))
+                    items.append((sum.hasInferredSnapshotCost ? tr("推算成本 ", "Inferred ") : tr("成本 ", "Cost ")) + privateValue(PortfolioFormat.amount(cost)))
                 }
                 if items.isEmpty && sum.unrealizedPending {
-                    return tr("已估值部分盈亏: ", "Valued P&L: ") + PortfolioFormat.amount(sum.valuedUnrealizedPnlCny, signed: true)
+                    return tr("已估值部分盈亏 ", "Valued P&L ") + privateValue(PortfolioFormat.amount(sum.valuedUnrealizedPnlCny, signed: true))
                 }
                 return items.joined(separator: " · ")
             }()
             summaryCard(
                 title: tr("当前持仓浮盈亏", "Unrealized P&L"),
-                value: pnlValue,
-                valueColor: pnlColor,
+                value: privateValue(pnlValue),
+                valueColor: amountsHidden ? .secondary : pnlColor,
                 subtitle: pnlSub
             )
 
@@ -485,8 +546,8 @@ struct PortfolioView: View {
             }()
             summaryCard(
                 title: tr("清仓亏损", "Closed Loss"),
-                value: closedValue,
-                valueColor: closedColor,
+                value: privateValue(closedValue),
+                valueColor: amountsHidden ? .secondary : closedColor,
                 subtitle: tr("总投入 − 总资产 − 持仓亏损", "Invested − Assets − Open Loss")
             )
 
@@ -504,14 +565,14 @@ struct PortfolioView: View {
             }()
             let totalLossSub: String = {
                 if let ret = sum.totalReturnPct {
-                    return tr("总回报 ", "Return ") + PortfolioFormat.percent(ret, signed: true) + " · " + tr("总投入 − 总资产", "Invested − Assets")
+                    return tr("账户收益率 ", "Account Return ") + PerfHelper.formatPercent(ret)
                 }
-                return tr("总投入 − 当前总资产", "Total Invested − Total Assets")
+                return tr("按净投入计算 · 总投入 − 当前总资产", "Net-Invested · Invested − Total Assets")
             }()
             summaryCard(
                 title: tr("总亏损", "Total Loss"),
-                value: totalLossValue,
-                valueColor: totalLossColor,
+                value: privateValue(totalLossValue),
+                valueColor: amountsHidden ? .secondary : totalLossColor,
                 subtitle: totalLossSub
             )
         }
@@ -562,7 +623,7 @@ struct PortfolioView: View {
                 ForEach(snap.accounts) { acc in
                     HStack(spacing: 6) {
                         Text(acc.account).font(.caption.bold())
-                        Text(acc.totalAssetsCny.map { PortfolioFormat.amount($0) } ?? (tr("已估值 ", "Valued ") + PortfolioFormat.amount(acc.valuedTotalAssetsCny)))
+                        Text(privateValue(acc.totalAssetsCny.map { PortfolioFormat.amount($0) } ?? (tr("已估值 ", "Valued ") + PortfolioFormat.amount(acc.valuedTotalAssetsCny))))
                             .font(.caption.monospacedDigit())
                         if let w = acc.weightPct {
                             Text(PortfolioFormat.percent(w))
@@ -579,8 +640,12 @@ struct PortfolioView: View {
 
     // MARK: - Holdings & Cash Table
 
-    private func holdingsTable(_ snap: PortfolioSnapshot) -> some View {
-        VStack(spacing: 0) {
+    private static let priceColumnWidth: CGFloat = 86
+    private static let dailyPnLColumnWidth: CGFloat = 96
+    private static let tableMinimumWidth: CGFloat = 1176
+
+    private func holdingsTable(_ snap: PortfolioSnapshot, showToday: @escaping () -> Void) -> some View {
+        let content = VStack(spacing: 0) {
             tableHeader
             Divider()
             ScrollView {
@@ -624,8 +689,43 @@ struct PortfolioView: View {
                 }
             }
         }
+        return VStack(spacing: 0) {
+            GeometryReader { geometry in
+                ScrollView(.horizontal) {
+                    content.frame(width: max(geometry.size.width, Self.tableMinimumWidth), height: geometry.size.height)
+                }
+            }
+            Divider()
+            todayReturnBar(snap.performance, showToday: showToday)
+        }
         .background(Color.secondary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.secondary.opacity(0.16), lineWidth: 1))
+    }
+
+    private func todayReturnBar(_ performance: PortfolioPerformance?, showToday: @escaping () -> Void) -> some View {
+        let reading = PerformanceSeries.todaySummary(performance)
+        return HStack(spacing: 8) {
+            Text(tr("今日账户收益", "Today's Portfolio Return"))
+                .fontWeight(.semibold)
+            Text(privateValue(PerfHelper.formatAmount(reading.pnl, signed: true)))
+                .monospacedDigit().fontWeight(.semibold)
+                .foregroundStyle(amountsHidden ? .secondary : changeTint(reading.pnl, upIsRed))
+            if reading.earningsEstimated {
+                Text(tr("含估算", "Estimated")).foregroundStyle(.secondary)
+            }
+            if let time = reading.point?.timeLabel, reading.pnl != nil {
+                Text(tr("截至 ", "As of ") + time).monospacedDigit().foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Button(tr("查看今日分时", "View Intraday"), action: showToday)
+                .buttonStyle(.borderless)
+                .disabled(performance == nil)
+        }
+        .font(.caption)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .help(tr("按北京时间零点起的总资产变化扣除净入金，与今日分时最新估值一致。",
+                 "Change in total assets since Beijing midnight, less net inflows. Matches the latest intraday portfolio valuation."))
     }
 
     private var tableHeader: some View {
@@ -634,7 +734,9 @@ struct PortfolioView: View {
             Text(tr("标的", "Asset")).frame(minWidth: 112, maxWidth: .infinity, alignment: .leading)
             Text(tr("代码", "Code")).frame(width: 66, alignment: .leading)
             Text(tr("数量", "Shares")).frame(width: 70, alignment: .trailing)
-            Text(tr("最新价", "Price")).frame(width: 68, alignment: .trailing)
+            Text(tr("最新价／成本价", "Price / Cost"))
+                .help(tr("上行是最新报价，下行是每份平均持仓成本。", "Latest quote above, average cost per share below."))
+                .frame(width: Self.priceColumnWidth, alignment: .trailing)
             Text(tr("行情涨跌", "Quote %")).frame(width: 68, alignment: .trailing)
             Text(tr("持仓总成本", "Total Cost")).frame(width: 92, alignment: .trailing)
             Text(tr("持仓市值", "Market Val")).frame(width: 92, alignment: .trailing)
@@ -642,6 +744,10 @@ struct PortfolioView: View {
             Text(tr("当前浮盈亏", "Unrealized")).frame(width: 92, alignment: .trailing)
             Text(tr("盈亏率", "Return %")).frame(width: 64, alignment: .trailing)
             Text(tr("状态", "Status")).frame(width: 98, alignment: .trailing)
+            Text(tr("按行情浮盈亏", "Quote P&L"))
+                .help(tr("以人民币显示当前仓位相对行情涨跌基准的盈亏。休市时沿用最近有效报价的口径。",
+                         "Price move on current holdings versus the displayed quote basis, in CNY. Markets that are closed use the last valid quote."))
+                .frame(width: Self.dailyPnLColumnWidth, alignment: .trailing)
         }
         .font(.caption.weight(.semibold))
         .foregroundStyle(.secondary)
@@ -704,15 +810,20 @@ struct PortfolioView: View {
                 .foregroundStyle(.secondary)
                 .frame(width: 66, alignment: .leading)
 
-            Text(pos.sharesText)
+            Text(privateValue(pos.sharesText))
                 .font(.callout.monospacedDigit())
                 .foregroundStyle(pos.sharesKnown ? .primary : .secondary)
                 .frame(width: 70, alignment: .trailing)
 
-            Text(pos.latestPriceText)
-                .font(.callout.monospacedDigit())
-                .foregroundStyle(pos.latestPrice != nil ? .primary : .secondary)
-                .frame(width: 68, alignment: .trailing)
+            VStack(alignment: .trailing, spacing: 1) {
+                Text(pos.latestPriceText)
+                    .font(.callout.monospacedDigit())
+                    .foregroundStyle(pos.latestPrice != nil ? .primary : .secondary)
+                Text(pos.avgCostOrig.map { privateValue(PortfolioFormat.price($0, decimals: pos.decimals)) } ?? "—")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .frame(width: Self.priceColumnWidth, alignment: .trailing)
 
             Text(PortfolioFormat.percent(pos.quoteChangePct, signed: true))
                 .font(.callout.monospacedDigit())
@@ -720,7 +831,7 @@ struct PortfolioView: View {
                 .frame(width: 68, alignment: .trailing)
 
             VStack(alignment: .trailing, spacing: 1) {
-                Text(costText)
+                Text(privateValue(costText))
                     .font(.callout.monospacedDigit())
                     .foregroundStyle(pos.costCnyMissing ? .orange : .primary)
                 if pos.costSource == "inferred_snapshot" {
@@ -729,7 +840,7 @@ struct PortfolioView: View {
             }
             .frame(width: 92, alignment: .trailing)
 
-            Text(mvText)
+            Text(privateValue(mvText))
                 .font(.callout.monospacedDigit())
                 .foregroundStyle(pos.marketValueCny != nil ? Color.primary : Color.orange)
                 .frame(width: 92, alignment: .trailing)
@@ -738,9 +849,9 @@ struct PortfolioView: View {
                 .font(.callout.monospacedDigit())
                 .frame(width: 62, alignment: .trailing)
 
-            Text(pnlText)
+            Text(privateValue(pnlText))
                 .font(.callout.weight(.semibold).monospacedDigit())
-                .foregroundStyle(pos.costCnyMissing ? .orange : changeTint(pnlValue, upIsRed))
+                .foregroundStyle(amountsHidden ? .secondary : (pos.costCnyMissing ? .orange : changeTint(pnlValue, upIsRed)))
                 .frame(width: 92, alignment: .trailing)
 
             Text(PortfolioFormat.percent(pos.unrealizedPct, signed: true))
@@ -750,6 +861,8 @@ struct PortfolioView: View {
 
             statusBadge(pos)
                 .frame(width: 98, alignment: .trailing)
+
+            dailyPnLCell(pos.dailyUnrealizedCny)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
@@ -761,32 +874,33 @@ struct PortfolioView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(cash.name).font(.callout.weight(.medium)).lineLimit(1)
                 if cash.currency != "CNY" {
-                    Text("\(cash.currency) \(PortfolioFormat.amount(cash.balanceOrig))")
+                    Text("\(cash.currency) \(privateValue(PortfolioFormat.amount(cash.balanceOrig)))")
                         .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
                 }
             }
             .frame(minWidth: 112, maxWidth: .infinity, alignment: .leading)
             Text("—").font(.callout).foregroundStyle(.secondary).frame(width: 66, alignment: .leading)
             Text("—").font(.callout).foregroundStyle(.secondary).frame(width: 70, alignment: .trailing)
+            Text("—").font(.callout).foregroundStyle(.secondary).frame(width: Self.priceColumnWidth, alignment: .trailing)
             Text("—").font(.callout).foregroundStyle(.secondary).frame(width: 68, alignment: .trailing)
-            Text("—").font(.callout).foregroundStyle(.secondary).frame(width: 68, alignment: .trailing)
-            Text(cash.balanceCny.map { PortfolioFormat.amount($0) } ?? "—")
+            Text(privateValue(cash.balanceCny.map { PortfolioFormat.amount($0) } ?? "—"))
                 .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
                 .frame(width: 92, alignment: .trailing)
-            Text(cash.balanceCny.map { PortfolioFormat.amount($0) } ?? tr("待估值", "Pending"))
+            Text(privateValue(cash.balanceCny.map { PortfolioFormat.amount($0) } ?? tr("待估值", "Pending")))
                 .font(.callout.monospacedDigit())
                 .foregroundStyle(cash.balanceCny != nil ? Color.primary : Color.orange)
                 .frame(width: 92, alignment: .trailing)
             Text(PortfolioFormat.percent(cash.weightPct))
                 .font(.callout.monospacedDigit())
                 .frame(width: 62, alignment: .trailing)
-            Text("0.00").font(.callout.monospacedDigit()).foregroundStyle(.secondary).frame(width: 92, alignment: .trailing)
+            Text(privateValue("0.00")).font(.callout.monospacedDigit()).foregroundStyle(.secondary).frame(width: 92, alignment: .trailing)
             Text("—").font(.callout).foregroundStyle(.secondary).frame(width: 64, alignment: .trailing)
             Text(cash.status)
                 .font(.caption2.weight(.medium))
                 .padding(.horizontal, 6).padding(.vertical, 2)
                 .background(Color.secondary.opacity(0.12), in: Capsule())
                 .frame(width: 98, alignment: .trailing)
+            dailyPnLCell(0)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
@@ -800,21 +914,21 @@ struct PortfolioView: View {
             Text(tr("当前总资产（含现金）", "Total Assets (incl. cash)")).font(.callout.bold()).frame(minWidth: 112, maxWidth: .infinity, alignment: .leading)
             Text("—").frame(width: 66, alignment: .leading).foregroundStyle(.secondary)
             Text("—").frame(width: 70, alignment: .trailing).foregroundStyle(.secondary)
+            Text("—").frame(width: Self.priceColumnWidth, alignment: .trailing).foregroundStyle(.secondary)
             Text("—").frame(width: 68, alignment: .trailing).foregroundStyle(.secondary)
-            Text("—").frame(width: 68, alignment: .trailing).foregroundStyle(.secondary)
-            Text(sum.reconcileCostCashCny.map { PortfolioFormat.amount($0) } ?? "—")
+            Text(privateValue(sum.reconcileCostCashCny.map { PortfolioFormat.amount($0) } ?? "—"))
                 .font(.callout.bold().monospacedDigit())
                 .frame(width: 92, alignment: .trailing)
-            Text(sum.totalAssetsPending ? tr("待估值", "Pending") : PortfolioFormat.amount(sum.totalAssetsCny))
+            Text(privateValue(sum.totalAssetsPending ? tr("待估值", "Pending") : PortfolioFormat.amount(sum.totalAssetsCny)))
                 .font(.callout.bold().monospacedDigit())
                 .foregroundStyle(sum.totalAssetsPending ? .orange : .primary)
                 .frame(width: 92, alignment: .trailing)
             Text(PortfolioFormat.percent(totalWeight))
                 .font(.callout.bold().monospacedDigit())
                 .frame(width: 62, alignment: .trailing)
-            Text(sum.unrealizedPending ? tr("待确认", "Pending") : PortfolioFormat.amount(sum.unrealizedPnlCny, signed: true))
+            Text(privateValue(sum.unrealizedPending ? tr("待确认", "Pending") : PortfolioFormat.amount(sum.unrealizedPnlCny, signed: true)))
                 .font(.callout.bold().monospacedDigit())
-                .foregroundStyle(sum.unrealizedPending ? .orange : changeTint(sum.unrealizedPnlCny, upIsRed))
+                .foregroundStyle(amountsHidden ? .secondary : (sum.unrealizedPending ? .orange : changeTint(sum.unrealizedPnlCny, upIsRed)))
                 .frame(width: 92, alignment: .trailing)
             Text(PortfolioFormat.percent(sum.unrealizedReturnPct, signed: true))
                 .font(.callout.bold().monospacedDigit())
@@ -823,10 +937,20 @@ struct PortfolioView: View {
             Text(sum.hasInferredSnapshotCost ? tr("含推算成本", "Incl. inferred") : "")
                 .font(.caption2).foregroundStyle(.secondary)
                 .frame(width: 98, alignment: .trailing)
+            dailyPnLCell(sum.dailyUnrealizedCny, bold: true)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 9)
         .background(Color.secondary.opacity(0.08))
+    }
+
+    private func dailyPnLCell(_ value: Double?, bold: Bool = false) -> some View {
+        Text(value.map { privateValue(PortfolioFormat.amount($0, signed: $0 != 0)) } ?? "—")
+            .font(.callout.weight(bold ? .bold : .semibold).monospacedDigit())
+            .foregroundStyle(amountsHidden ? .secondary : changeTint(value, upIsRed))
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .frame(width: Self.dailyPnLColumnWidth, alignment: .trailing)
     }
 
     private func statusBadge(_ pos: PositionSnapshot) -> some View {
@@ -882,12 +1006,12 @@ struct PortfolioView: View {
                     }
                     HStack(spacing: 12) {
                         if pos.currency != "CNY" {
-                            Text(tr("原币成本 ", "Orig Cost ") + PortfolioFormat.amount(pos.costOrig) + " \(pos.currency)")
-                            Text(tr("原币市值 ", "Orig MV ") + PortfolioFormat.amount(pos.marketValueOrig) + " \(pos.currency)")
-                            Text(tr("原币盈亏 ", "Orig P&L ") + PortfolioFormat.amount(pos.unrealizedOrig, signed: true) + " \(pos.currency)")
+                            Text(tr("原币成本 ", "Orig Cost ") + privateValue(PortfolioFormat.amount(pos.costOrig)) + " \(pos.currency)")
+                            Text(tr("原币市值 ", "Orig MV ") + privateValue(PortfolioFormat.amount(pos.marketValueOrig)) + " \(pos.currency)")
+                            Text(tr("原币盈亏 ", "Orig P&L ") + privateValue(PortfolioFormat.amount(pos.unrealizedOrig, signed: true)) + " \(pos.currency)")
                         }
                         if pos.hasPostOpeningBuy, let cum = pos.buyCumCny {
-                            Text(tr("建账后累计买入(含费) ", "Cum. Buys ") + PortfolioFormat.amount(cum))
+                            Text(tr("建账后累计买入(含费) ", "Cum. Buys ") + privateValue(PortfolioFormat.amount(cum)))
                         }
                         if let qt = pos.quoteTime, !qt.isEmpty {
                             Text(tr("源报价时间 ", "Quote Time ") + qt + (pos.quoteSource.map { " (\($0))" } ?? ""))
@@ -956,7 +1080,7 @@ struct PortfolioView: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("\(cash.account) · \(cash.name) (\(cash.currency))").font(.callout.bold())
-                    Text(tr("原币余额 ", "Balance ") + PortfolioFormat.amount(cash.balanceOrig) + " \(cash.currency)").font(.caption).foregroundStyle(.secondary)
+                    Text(tr("原币余额 ", "Balance ") + privateValue(PortfolioFormat.amount(cash.balanceOrig)) + " \(cash.currency)").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 HStack(spacing: 6) {

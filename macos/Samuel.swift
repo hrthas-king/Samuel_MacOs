@@ -2,6 +2,12 @@ import AppKit
 import Darwin
 import SwiftUI
 
+enum SamuelVersion {
+    static let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Samuel Finance"
+    static let number = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development"
+    static let display = "\(name) v\(number)"
+}
+
 @MainActor
 final class SamuelDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -14,9 +20,9 @@ final class SamuelDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, 
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let button = item.button else { return }
-        button.title = "Samuel …"
-        button.toolTip = "Samuel"
-        button.setAccessibilityLabel("Samuel")
+        button.title = "\(SamuelVersion.name) …"
+        button.toolTip = SamuelVersion.display
+        button.setAccessibilityLabel(SamuelVersion.name)
         button.target = self
         button.action = #selector(togglePopover)
         popover.behavior = .transient
@@ -25,7 +31,7 @@ final class SamuelDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, 
             self?.applyTheme(state.effectiveTheme)
             self?.showStatus(state)
             self?.updatePortfolioTitle(state)
-            self?.bookkeepingWindow?.title = state.tr("记账", "Bookkeeping")
+            self?.bookkeepingWindow?.title = state.tr("记账", "Bookkeeping") + " · " + SamuelVersion.display
             if self?.portfolioWindow?.isVisible == true && state.portfolio == nil {
                 self?.feed.setPortfolioVisible(true)
             }
@@ -61,20 +67,21 @@ final class SamuelDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, 
         popover.performClose(nil)
         if portfolioWindow == nil {
             let screen = NSScreen.main?.visibleFrame
-            let w = min(1080, (screen?.width ?? 1200) - 60)
-            let h = min(680, (screen?.height ?? 800) - 80)
+            let w = min(1220, (screen?.width ?? 1280) - 60)
+            let h = min(760, (screen?.height ?? 860) - 70)
             let win = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: w, height: h),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable],
                 backing: .buffered,
                 defer: false
             )
-            win.minSize = NSSize(width: 860, height: 520)
+            win.minSize = NSSize(width: 860, height: 560)
             win.isReleasedWhenClosed = false
             win.delegate = self
             win.appearance = NSApp.appearance
-            win.title = feed.frame?.tr("我的持仓", "My Portfolio") ?? "我的持仓"
+            win.title = (feed.frame?.tr("我的持仓", "My Portfolio") ?? "我的持仓") + " · " + SamuelVersion.display
             win.contentViewController = NSHostingController(rootView: PortfolioView(feed: feed, aiStore: portfolioAI, hostWindow: { [weak win] in win }))
+            win.setContentSize(NSSize(width: w, height: h))
             win.center()
             portfolioWindow = win
         }
@@ -96,7 +103,7 @@ final class SamuelDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, 
             win.isReleasedWhenClosed = false
             win.delegate = self
             win.appearance = NSApp.appearance
-            win.title = feed.frame?.tr("记账", "Bookkeeping") ?? "记账"
+            win.title = (feed.frame?.tr("记账", "Bookkeeping") ?? "记账") + " · " + SamuelVersion.display
             win.contentViewController = NSHostingController(rootView: BookkeepingView(feed: feed, hostWindow: { [weak win] in win }))
             win.center()
             bookkeepingWindow = win
@@ -107,7 +114,7 @@ final class SamuelDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, 
 
     private func updatePortfolioTitle(_ state: Frame?) {
         guard let win = portfolioWindow, let state else { return }
-        let wanted = state.tr("我的持仓", "My Portfolio")
+        let wanted = state.tr("我的持仓", "My Portfolio") + " · " + SamuelVersion.display
         if win.title != wanted { win.title = wanted }
     }
 
@@ -132,6 +139,7 @@ final class SamuelDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, 
     func windowWillClose(_ notification: Notification) {
         if let win = notification.object as? NSWindow, win === portfolioWindow {
             feed.setPortfolioVisible(false)
+            portfolioWindow = nil
         }
     }
 
@@ -180,7 +188,7 @@ final class SamuelDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, 
         }
         if state.quotes.isEmpty { append("  " + state.tr("等待排名", "Ranking…"), .secondaryLabelColor) }
         button.attributedTitle = title
-        button.toolTip = "Samuel · " + state.tr("点击打开分时详情", "Click for intraday details")
+        button.toolTip = SamuelVersion.display + " · " + state.tr("点击打开分时详情", "Click for intraday details")
         button.setAccessibilityValue(title.string)
     }
 }
@@ -190,8 +198,7 @@ final class SamuelDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, 
 enum SamuelApp {
     static func main() {
         if CommandLine.arguments.contains("--version") {
-            let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development"
-            print("Samuel \(version)")
+            print("\(SamuelVersion.name) \(SamuelVersion.number)")
             return
         }
         if CommandLine.arguments.contains("--check-feed") {

@@ -645,7 +645,7 @@ func TestUncodedHoldingProxyBenchmarkTracksQQQ(t *testing.T) {
 
 	quotes := map[string]QuoteInput{
 		"QQQ": {
-			Symbol: "QQQ", Price: 510.00, ChangePercent: 2.0, Currency: "USD",
+			Symbol: "QQQ", Price: 510.00, ChangeBase: 500, ChangePercent: 2.0, Currency: "USD",
 			TradeTime: time.Now().Unix(), ReceivedAt: time.Now().Unix(),
 			SessionState: market.StateOvernight, SessionLabel: "夜盘；显示Yahoo夜盘报价",
 			Source: "Yahoo Finance (BOATS)", Decimals: 2, Status: QuoteFresh,
@@ -658,6 +658,9 @@ func TestUncodedHoldingProxyBenchmarkTracksQQQ(t *testing.T) {
 	}
 	if !almostEqual(*p.MarketValueCNY, 10200, 0.001) || !almostEqual(*p.UnrealizedCNY, -1800, 0.001) {
 		t.Fatalf("proxy benchmark math mismatch: mv=%v pnl=%v", p.MarketValueCNY, p.UnrealizedCNY)
+	}
+	if p.AvgCostOrig != nil || p.DailyUnrealizedCNY == nil || *p.DailyUnrealizedCNY != 200 {
+		t.Fatalf("proxy benchmark should have an estimated daily P&L of 200 CNY and no unit cost: %+v", p)
 	}
 	if p.QuoteSessionState != string(market.StateOvernight) || !strings.Contains(p.ValuationLabel, "QQQ") {
 		t.Fatalf("session/label mismatch: state=%s label=%s", p.QuoteSessionState, p.ValuationLabel)
@@ -675,8 +678,41 @@ func TestUncodedHoldingProxyBenchmarkTracksQQQ(t *testing.T) {
 	if snap2.Positions[0].ValuationMode != ModeSnapshot || snap2.Positions[0].BenchmarkSymbol != "" || !almostEqual(*snap2.Positions[0].MarketValueCNY, 10000, 0.001) {
 		t.Fatalf("clear benchmark mismatch: %+v", snap2.Positions[0])
 	}
+	if snap2.Positions[0].DailyUnrealizedCNY != nil || snap2.Summary.DailyUnrealizedCNY != nil {
+		t.Fatal("snapshot valuation should leave daily P&L unavailable")
+	}
 	if len(svc.ActiveSymbols()) != 0 {
 		t.Fatalf("ActiveSymbols after clear = %v, want empty", svc.ActiveSymbols())
+	}
+}
+
+func TestDailyUnrealizedDistinguishesFlatQuoteFromMissingInputs(t *testing.T) {
+	ledger := EmptyLedger()
+	ledger.Opening.Positions = []OpeningPosition{{
+		Account: "Broker", Name: "AAPL", Symbol: "AAPL", Currency: "USD", Shares: "10",
+	}}
+	now := time.Date(2026, 11, 10, 16, 0, 0, 0, time.UTC)
+	q := QuoteInput{Price: 110, ChangeBase: 110, Status: QuoteFresh}
+	quotes := map[string]QuoteInput{"AAPL": q}
+	fx := FXInput{Available: true, Rate: 7.2}
+
+	flat := EvaluateLedger(ledger, now, quotes, fx, "", 0)
+	pos := flat.Positions[0]
+	if pos.AvgCostOrig != nil || pos.DailyUnrealizedCNY == nil || *pos.DailyUnrealizedCNY != 0 {
+		t.Fatalf("expected a flat daily P&L and unavailable unit cost: %+v", pos)
+	}
+	if got := flat.Summary.DailyUnrealizedCNY; got == nil || *got != 0 {
+		t.Fatalf("daily P&L total = %v, want 0", got)
+	}
+	noFX := EvaluateLedger(ledger, now, quotes, FXInput{}, "", 0)
+	if noFX.Positions[0].DailyUnrealizedCNY != nil || noFX.Summary.DailyUnrealizedCNY != nil {
+		t.Fatal("a USD position requires FX to compute daily P&L in CNY")
+	}
+	q.ChangeBase = 0
+	quotes["AAPL"] = q
+	noBase := EvaluateLedger(ledger, now, quotes, fx, "", 0)
+	if noBase.Positions[0].DailyUnrealizedCNY != nil || noBase.Summary.DailyUnrealizedCNY != nil {
+		t.Fatal("a missing quote basis should leave daily P&L unavailable")
 	}
 }
 

@@ -26,7 +26,7 @@ import (
 	"github.com/hrthas-king/Samuel/internal/watchlist"
 )
 
-var version = "1.5.1"
+var version = "1.0.0"
 
 type command struct {
 	Action  string          `json:"action"`
@@ -231,13 +231,6 @@ func run() error {
 	book := newBookWorker()
 	defer close(book.input)
 	bookPending := 0
-	port := newPortfolioRuntime(cfg.IntervalSeconds)
-	defer port.close()
-	portTicker := time.NewTicker(time.Duration(app.QuotePollInterval(cfg.IntervalSeconds)) * time.Second)
-	defer portTicker.Stop()
-	// Fetch initial quotes/FX once on startup if the saved ledger already has active holdings/USD cash.
-	port.triggerFetches(ctx, true)
-
 	changes := make(chan struct{}, 1)
 	// Several detail workers can notify concurrently.
 	notify := func() {
@@ -246,6 +239,12 @@ func run() error {
 		default:
 		}
 	}
+	port := newPortfolioRuntime(cfg.IntervalSeconds, market.NewIntradayClient(ctx, notify))
+	defer port.close()
+	portTicker := time.NewTicker(time.Duration(app.QuotePollInterval(cfg.IntervalSeconds)) * time.Second)
+	defer portTicker.Stop()
+	port.triggerFetches(ctx, true)
+
 	var intraday *market.IntradayClient
 	var detail *market.DetailClient
 	var current activeChart
@@ -331,7 +330,11 @@ func run() error {
 			}
 			emitFrame = false
 		case <-portTicker.C:
-			port.triggerFetches(ctx, false)
+			startedQ := port.coord.StartQuoteFetch(ctx, false, port.quotesCh)
+			startedFX := port.coord.StartFXFetch(ctx, false, port.fxCh)
+			if !startedQ && !startedFX && port.coord.EnsureTodayRecorded() {
+				break
+			}
 			emitFrame = false
 		case result := <-validated:
 			validating = false

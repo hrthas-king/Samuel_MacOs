@@ -897,23 +897,35 @@ func firstNonEmpty(a, b string) string {
 
 // Service serializes all mutations and atomic disk writes for a portfolio ledger.
 type Service struct {
-	mu      sync.Mutex
-	path    string
-	ledger  Ledger
-	loadErr string
-	saveFn  func(string, Ledger) error
-	nowFn   func() time.Time
-	seqBase int64
+	mu                   sync.Mutex
+	path                 string
+	ledger               Ledger
+	loadErr              string
+	saveFn               func(string, Ledger) error
+	historyPath          string
+	history              *HistoryFile
+	historyErr           string
+	historySaveFn        func(string, *HistoryFile) error
+	historyDirty         bool
+	lastDiskHistoryWrite time.Time
+	lastQuotes           map[string]QuoteInput
+	lastFX               FXInput
+	hasLastMarket        bool
+	nowFn                func() time.Time
+	seqBase              int64
 }
 
 func NewService(path string) *Service {
 	if path == "" {
 		path = LedgerPath()
 	}
+	hPath := HistoryPathForLedger(path)
 	s := &Service{
-		path:   path,
-		saveFn: SaveLedgerTo,
-		nowFn:  time.Now,
+		path:          path,
+		saveFn:        SaveLedgerTo,
+		historyPath:   hPath,
+		historySaveFn: SaveHistoryTo,
+		nowFn:         time.Now,
 	}
 	l, err := LoadLedgerFrom(path)
 	if err != nil {
@@ -921,6 +933,14 @@ func NewService(path string) *Service {
 		s.loadErr = err.Error()
 	} else {
 		s.ledger = l
+	}
+	if h, hErr := LoadHistoryFrom(hPath); hErr != nil {
+		s.historyErr = hErr.Error()
+	} else {
+		s.history = h
+		if h != nil {
+			s.historyDirty = h.restoreOriginFromIntraday()
+		}
 	}
 	return s
 }
@@ -1022,7 +1042,10 @@ func (s *Service) NeedsFX() bool {
 func (s *Service) Snapshot(quotes map[string]QuoteInput, fx FXInput, quoteErr string) ValuationSnapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := s.nowFn()
+	return s.snapshotLocked(s.nowFn(), quotes, fx, quoteErr)
+}
+
+func (s *Service) snapshotLocked(now time.Time, quotes map[string]QuoteInput, fx FXInput, quoteErr string) ValuationSnapshot {
 	s.seqBase++
 	if s.loadErr != "" {
 		return ValuationSnapshot{
@@ -1035,7 +1058,17 @@ func (s *Service) Snapshot(quotes map[string]QuoteInput, fx FXInput, quoteErr st
 			QuoteError:   quoteErr,
 		}
 	}
-	return EvaluateLedger(s.ledger, now, quotes, fx, quoteErr, s.seqBase)
+	snap := EvaluateLedger(s.ledger, now, quotes, fx, quoteErr, s.seqBase)
+	if s.historyErr != "" {
+		snap.HistoryError = s.historyErr
+	}
+	s.observeValuationLocked(now, quotes, fx, snap)
+	if s.historyErr == "" && (!snap.IsEmpty || (s.history != nil && len(s.history.Days) > 0)) {
+		perf := s.buildPerformanceLocked(now)
+		perf.applyCurrentAccountSummary(snap.Summary, now)
+		snap.Performance = &perf
+	}
+	return snap
 }
 
 func (s *Service) nextSeq(l *Ledger) int64 {

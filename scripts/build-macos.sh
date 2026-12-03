@@ -2,16 +2,16 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-[[ "$(uname -s)" == Darwin ]] || { echo "Building Samuel.app requires macOS and Xcode Command Line Tools." >&2; exit 1; }
+[[ "$(uname -s)" == Darwin ]] || { echo "Building Samuel Finance requires macOS and Xcode Command Line Tools." >&2; exit 1; }
 version="${1:-$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' macos/Info.plist)}"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected a numeric version such as 1.2.7." >&2; exit 1; }
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-bundle="$work/Samuel.app"
+bundle="$work/Samuel Finance.app"
 mkdir -p "$bundle/Contents/"{MacOS,Helpers,Resources} "$work/Samuel.iconset" dist
 cp macos/Info.plist "$bundle/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" "$bundle/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $version" "$bundle/Contents/Info.plist"
+# CFBundleVersion tracks build order separately from the displayed release version.
 plutil -lint "$bundle/Contents/Info.plist"
 
 for size in 16 32 128 256 512; do
@@ -69,7 +69,7 @@ codesign --force --sign - "$bundle/Contents/Helpers/SamuelData"
 codesign --force --sign - "$bundle"
 codesign --verify --deep --strict "$bundle"
 
-archive="Samuel-$version-macos-universal.zip"
+archive="Samuel-Finance-$version-macos-universal.zip"
 ditto -c -k --sequesterRsrc --keepParent "$bundle" "$work/$archive"
 cp "$work/$archive" "dist/$archive"
 printf 'Built %s\n' "dist/$archive"
