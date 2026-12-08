@@ -11,6 +11,9 @@ import (
 
 // Workbook renders the full selected period from a pinned ledger and valuation date.
 func (b Book) Workbook(scope, key string, now time.Time) ([]xlsx.Sheet, error) {
+	if b.InvestmentIssue != "" {
+		return nil, errors.New("请恢复持仓账本后再导出收支与现金 / Restore portfolio linkage before exporting")
+	}
 	if scope != "month" && scope != "year" {
 		return nil, errors.New("无效的导出范围 / Invalid export period")
 	}
@@ -23,9 +26,9 @@ func (b Book) Workbook(scope, key string, now time.Time) ([]xlsx.Sheet, error) {
 	}
 	today := b.Today(now)
 	stats := b.aggregate(today)
-	entries := xlsx.Sheet{Name: "流水", Widths: []float64{14, 10, 18, 18, 18, 52}}
+	entries := xlsx.Sheet{Name: "流水", Widths: []float64{14, 14, 18, 18, 18, 52, 24}}
 	budgets := xlsx.Sheet{Name: "月度预算", Widths: []float64{16, 20, 20, 20, 16, 22}}
-	summary := xlsx.Sheet{Name: "收支与现金汇总", Widths: []float64{22, 22, 22, 22, 22}}
+	summary := xlsx.Sheet{Name: "收支与现金汇总", Widths: []float64{22, 22, 22, 22, 22, 22, 22}}
 	header := func(names ...string) []xlsx.Cell {
 		row := make([]xlsx.Cell, len(names))
 		for i, n := range names {
@@ -41,7 +44,7 @@ func (b Book) Workbook(scope, key string, now time.Time) ([]xlsx.Sheet, error) {
 		return amount(*v)
 	}
 	label := func(v string) xlsx.Cell { return xlsx.Text(v, xlsx.StyleText) }
-	entries.Rows = append(entries.Rows, header("日期", "收支", "一级分类", "二级分类", "金额（元）", "备注"))
+	entries.Rows = append(entries.Rows, header("日期", "收支", "一级分类", "二级分类", "金额（元）", "备注", "转入持仓账户"))
 	budgets.Rows = append(budgets.Rows, header("月份", "预算（元）", "已用（元）", "剩余（元）", "使用比例", "预算状态"))
 	catsByID := map[string]Category{}
 	for _, c := range b.Categories {
@@ -68,15 +71,19 @@ func (b Book) Workbook(scope, key string, now time.Time) ([]xlsx.Sheet, error) {
 	sortEntries(rows)
 	for _, e := range rows {
 		kind := "支出"
-		if e.Type == Income {
+		switch e.Type {
+		case Income:
 			kind = "收入"
+		case InvestmentTransfer:
+			kind = "投资转入"
 		}
 		primary, secondary := catPair(e.CategoryID)
-		entries.Rows = append(entries.Rows, []xlsx.Cell{label(e.Date), label(kind), label(primary), label(secondary), amount(e.Amount), label(e.Note)})
+		entries.Rows = append(entries.Rows, []xlsx.Cell{label(e.Date), label(kind), label(primary), label(secondary),
+			amount(e.Amount), label(e.Note), label(e.PortfolioAccount)})
 	}
 	summary.Rows = append(summary.Rows,
 		[]xlsx.Cell{xlsx.Text("期间", xlsx.StyleHeader), label(key), xlsx.Text("截至", xlsx.StyleHeader), label(today)},
-		header("日期或月份", "收入（元）", "支出（元）", "净结余（元）", "期末现金（元）"))
+		header("日期或月份", "收入（元）", "花销（元）", "净现金流（元）", "期末现金（元）", "投资转入（元）", "现金流出（元）"))
 	stateLabel := func(state string) string {
 		switch state {
 		case "warning":
@@ -108,11 +115,13 @@ func (b Book) Workbook(scope, key string, now time.Time) ([]xlsx.Sheet, error) {
 			}
 			return xlsx.Number(float64(*v)/100, amtStyle)
 		}
-		row := []xlsx.Cell{xlsx.Text(key, textStyle), xlsx.Empty(amtStyle), xlsx.Empty(amtStyle), xlsx.Empty(amtStyle), opt(cash)}
+		row := []xlsx.Cell{xlsx.Text(key, textStyle), xlsx.Empty(amtStyle), xlsx.Empty(amtStyle), xlsx.Empty(amtStyle), opt(cash), xlsx.Empty(amtStyle), xlsx.Empty(amtStyle)}
 		if t != nil {
 			row[1] = xlsx.Number(float64(t.Income)/100, amtStyle)
 			row[2] = xlsx.Number(float64(t.Expense)/100, amtStyle)
 			row[3] = xlsx.Number(float64(t.Net)/100, amtStyle)
+			row[5] = xlsx.Number(float64(t.Investment)/100, amtStyle)
+			row[6] = xlsx.Number(float64(t.Expense+t.Investment)/100, amtStyle)
 		}
 		summary.Rows = append(summary.Rows, row)
 	}

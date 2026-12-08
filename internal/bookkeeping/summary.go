@@ -8,18 +8,22 @@ import (
 )
 
 type Totals struct {
-	Income  int64 `json:"incomeFen"`
-	Expense int64 `json:"expenseFen"`
-	Net     int64 `json:"netFen"`
+	Income     int64 `json:"incomeFen"`
+	Expense    int64 `json:"expenseFen"`
+	Investment int64 `json:"investmentFen"`
+	Net        int64 `json:"netFen"`
 }
 
 func (t *Totals) add(e Entry) {
-	if e.Type == Income {
+	switch e.Type {
+	case Income:
 		t.Income += e.Amount
-	} else {
+	case InvestmentTransfer:
+		t.Investment += e.Amount
+	case Expense:
 		t.Expense += e.Amount
 	}
-	t.Net = t.Income - t.Expense
+	t.Net = t.Income - t.Expense - t.Investment
 }
 
 type Budget struct {
@@ -96,6 +100,9 @@ type Snapshot struct {
 	AnnualExpenseBreakdown []CategorySummary `json:"annualExpenseBreakdown"`
 	AnnualIncomeBreakdown  []CategorySummary `json:"annualIncomeBreakdown"`
 	YearCash               *int64            `json:"yearCashFen"`
+	PortfolioRevision      *int64            `json:"portfolioRevision,omitempty"`
+	PortfolioAccounts      []string          `json:"portfolioAccounts,omitempty"`
+	InvestmentIssue        string            `json:"investmentIssue,omitempty"`
 }
 
 func sortEntries(rows []Entry) {
@@ -122,11 +129,12 @@ func (b Book) Snapshot(q Query, now time.Time) (Snapshot, error) {
 	if q.Year == 0 {
 		q.Year = month.Year()
 	}
-	if q.Year < 1 || q.Year > 9999 || (q.Type != "" && !validType(q.Type)) {
+	if q.Year < 1 || q.Year > 9999 || (q.Type != "" && q.Type != InvestmentTransfer && !validType(q.Type)) {
 		return Snapshot{}, errors.New("查询条件无效 / Invalid query")
 	}
 	x := Snapshot{Revision: b.Revision, Zone: b.Zone, Today: today, Month: q.Month, Year: q.Year, Opening: b.Opening, Categories: b.Categories,
-		DayTotals: map[string]Totals{}, PageSize: PageSize}
+		DayTotals: map[string]Totals{}, PageSize: PageSize, PortfolioRevision: b.PortfolioRevision,
+		PortfolioAccounts: b.PortfolioAccounts, InvestmentIssue: b.InvestmentIssue}
 	stats := b.aggregate(today)
 	x.Monthly = stats.months[q.Month]
 	x.Budget = b.Budget(q.Month, x.Monthly.Expense)
@@ -160,7 +168,7 @@ func (b Book) Snapshot(q Query, now time.Time) (Snapshot, error) {
 		if e.Date[:7] != q.Month || e.Date > today || (q.Type != "" && e.Type != q.Type) || !catOK {
 			continue
 		}
-		if search != "" && !strings.Contains(strings.ToLower(e.Note)+" "+names[e.CategoryID], search) {
+		if search != "" && !strings.Contains(strings.ToLower(e.Note+" "+e.PortfolioAccount)+" "+names[e.CategoryID], search) {
 			continue
 		}
 		t := x.DayTotals[e.Date]

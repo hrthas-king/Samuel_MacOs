@@ -530,6 +530,9 @@ func (s *Service) PreviewEditTransaction(tx Transaction) MutationPreview {
 }
 
 func (s *Service) previewTxLocked(base Ledger, tx Transaction, isEdit bool) MutationPreview {
+	if BookkeepingEntryID(tx.ID) != "" {
+		return MutationPreview{Valid: false, Error: errManagedByBookkeeping.Error()}
+	}
 	before, err := Replay(base)
 	if err != nil {
 		return MutationPreview{Valid: false, Error: err.Error()}
@@ -676,8 +679,15 @@ func earliestBeijingDateStr(times ...string) string {
 }
 
 func (s *Service) ApplyTransaction(tx Transaction) (TransactionView, error) {
+	if BookkeepingEntryID(tx.ID) != "" {
+		return TransactionView{}, errManagedByBookkeeping
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.applyTransactionLocked(tx)
+}
+
+func (s *Service) applyTransactionLocked(tx Transaction) (TransactionView, error) {
 	if s.loadErr != "" {
 		return TransactionView{}, errors.New(s.loadErr)
 	}
@@ -729,8 +739,15 @@ func (s *Service) ApplyTransaction(tx Transaction) (TransactionView, error) {
 }
 
 func (s *Service) ApplyEditTransaction(tx Transaction) (TransactionView, error) {
+	if BookkeepingEntryID(tx.ID) != "" {
+		return TransactionView{}, errManagedByBookkeeping
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.editTransactionLocked(tx)
+}
+
+func (s *Service) editTransactionLocked(tx Transaction) (TransactionView, error) {
 	if s.loadErr != "" {
 		return TransactionView{}, errors.New(s.loadErr)
 	}
@@ -807,8 +824,15 @@ func (s *Service) ApplyEditTransaction(tx Transaction) (TransactionView, error) 
 }
 
 func (s *Service) DeleteTransaction(txID string) error {
+	if BookkeepingEntryID(txID) != "" {
+		return errManagedByBookkeeping
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.deleteTransactionLocked(txID)
+}
+
+func (s *Service) deleteTransactionLocked(txID string) error {
 	if s.loadErr != "" {
 		return errors.New(s.loadErr)
 	}

@@ -115,6 +115,7 @@ struct PortfolioView: View {
     @ObservedObject var feed: Feed
     @ObservedObject var aiStore: PortfolioAIStore
     let hostWindow: () -> NSWindow?
+    let openBookkeeping: () -> Void
 
     @AppStorage(PortfolioPrivacy.preference) private var amountsHidden = false
     @ViewState private var activeSheet: PortfolioSheet?
@@ -1142,6 +1143,10 @@ struct PortfolioView: View {
             LedgerSheet(
                 feed: feed, english: english, upIsRed: upIsRed,
                 onEdit: { tx in activeSheet = .editTx(tx: tx) },
+                onBookkeeping: {
+                    activeSheet = nil
+                    openBookkeeping()
+                },
                 onClose: { activeSheet = nil }
             )
         case .editTx(let tx):

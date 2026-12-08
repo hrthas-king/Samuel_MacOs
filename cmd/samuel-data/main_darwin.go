@@ -26,7 +26,7 @@ import (
 	"github.com/hrthas-king/Samuel/internal/watchlist"
 )
 
-var version = "1.0.0"
+var version = "1.1.0"
 
 type command struct {
 	Action  string          `json:"action"`
@@ -228,9 +228,6 @@ func run() error {
 		}
 	}()
 
-	book := newBookWorker()
-	defer close(book.input)
-	bookPending := 0
 	changes := make(chan struct{}, 1)
 	// Several detail workers can notify concurrently.
 	notify := func() {
@@ -241,6 +238,9 @@ func run() error {
 	}
 	port := newPortfolioRuntime(cfg.IntervalSeconds, market.NewIntradayClient(ctx, notify))
 	defer port.close()
+	book := newBookWorker(port.svc)
+	defer close(book.input)
+	bookPending := 0
 	portTicker := time.NewTicker(time.Duration(app.QuotePollInterval(cfg.IntervalSeconds)) * time.Second)
 	defer portTicker.Stop()
 	port.triggerFetches(ctx, true)
@@ -328,7 +328,10 @@ func run() error {
 			if err := encoder.Encode(reply); err != nil {
 				return err
 			}
-			emitFrame = false
+			emitFrame = reply.Reply.investmentChanged
+			if emitFrame {
+				port.coord.SyncSymbols()
+			}
 		case <-portTicker.C:
 			startedQ := port.coord.StartQuoteFetch(ctx, false, port.quotesCh)
 			startedFX := port.coord.StartFXFetch(ctx, false, port.fxCh)
@@ -369,6 +372,10 @@ func run() error {
 				return nil
 			}
 			if strings.HasPrefix(cmd.Action, "bookkeeping_") {
+				switch cmd.Action {
+				case "bookkeeping_add", "bookkeeping_edit", "bookkeeping_delete":
+					port.coord.PushMarketCache()
+				}
 				select {
 				case book.input <- cmd:
 					bookPending++

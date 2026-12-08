@@ -4,9 +4,9 @@ Samuel Finance 在 Mac 菜单栏显示网络状态和两只标的的涨跌幅。
 
 ## 下载与升级
 
-**1.0.0** 适用于 **macOS 13 或更新版本**。Apple Silicon 和 Intel Mac 共用一个安装包。
+**1.1.0** 适用于 **macOS 13 或更新版本**。Apple Silicon 和 Intel Mac 共用一个安装包。
 
-1. 在 [Releases](https://github.com/hrthas-king/Samuel_MacOs/releases)下载 `Samuel-Finance-1.0.0-macos-universal.zip`。
+1. 在 [v1.1.0 下载页](https://github.com/hrthas-king/Samuel_MacOs/releases/tag/macos-v1.1.0)下载 `Samuel-Finance-1.1.0-macos-universal.zip`。
 2. 在菜单栏行情条的齿轮菜单中退出正在运行的 Samuel 或 Samuel Finance。
 3. 解压 ZIP，将 `Samuel Finance.app` 拖到 Finder 的「应用程序」并打开。升级后可以继续使用现有的账本、设置和收益历史。
 
@@ -22,6 +22,8 @@ Samuel Finance 在 Mac 菜单栏显示网络状态和两只标的的涨跌幅。
 - 「宏观」提供风险温度、VIX 和 CNN 恐惧与贪婪指数，以及历史信号回填、进度查看与模型列表刷新。配置方式见 [美股宏观功能说明](../README.md#美股宏观情绪与择时)。
 
 在收益率图选择「账户累计」，可与「总亏损」卡片的账户收益率直接对照。「建档以来」和「区间收益」采用时间加权收益率，缺少出入金时点估值时采用 Modified Dietz 并标示估算。当前版本可在菜单栏的齿轮设置、菜单栏悬停提示和持仓窗口标题查看。
+
+在「记账 → 记一笔」选择「投资转入」和目标持仓账户。保存后，这笔金额计入记账现金流出与持仓人民币入金。月报、年报和 Excel 单列投资转入，消费分类与预算按花销统计。转入的金额、日期和目标账户可在记账中编辑。
 
 ## 行情更新与故障排查
 
@@ -42,9 +44,9 @@ Samuel Finance 在 Mac 菜单栏显示网络状态和两只标的的涨跌幅。
 
 ```sh
 go test ./...
-bash scripts/build-macos.sh 1.0.0
+bash scripts/build-macos.sh 1.1.0
 ```
 
-通用安装包输出到 `dist/Samuel-Finance-1.0.0-macos-universal.zip`。应用设置（`config.json`）、持仓账本（`portfolio.json`）、持仓收益历史（`portfolio_history.json`）、记账账本（`bookkeeping.json`）与宏观/AI 总结快照保存在 `~/Library/Application Support/Samuel/`。
+通用安装包输出到 `dist/Samuel-Finance-1.1.0-macos-universal.zip`。应用设置（`config.json`）、持仓账本（`portfolio.json`）、持仓收益历史（`portfolio_history.json`）、记账账本（`bookkeeping.json`）与宏观/AI 总结快照保存在 `~/Library/Application Support/Samuel/`。
 
-[更新记录](../docs/CHANGELOG.md#samuel-finance-100) · [发布说明](../docs/releases/macos-v1.0.0.md) · [项目首页](../README.md)
+[更新记录](../docs/CHANGELOG.md#samuel-finance-110) · [发布说明](../docs/releases/macos-v1.1.0.md) · [项目首页](../README.md)

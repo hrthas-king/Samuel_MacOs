@@ -8,23 +8,26 @@ import (
 )
 
 type Mutation struct {
-	Expected      *int64 `json:"expectedRevision"`
-	ID            string `json:"id"`
-	Date          string `json:"date"`
-	Type          string `json:"type"`
-	Amount        *int64 `json:"amountFen"`
-	Category      string `json:"categoryId"`
-	Note          string `json:"note"`
-	Name          string `json:"name"`
-	ParentID      string `json:"parentId,omitempty"`
-	Month         string `json:"month"`
-	OpeningDate   string `json:"openingDate,omitempty"`
-	OpeningAmount *int64 `json:"openingAmountFen,omitempty"`
+	Expected          *int64 `json:"expectedRevision"`
+	ExpectedPortfolio *int64 `json:"expectedPortfolioRevision,omitempty"`
+	PortfolioAccount  string `json:"portfolioAccount,omitempty"`
+	ID                string `json:"id"`
+	Date              string `json:"date"`
+	Type              string `json:"type"`
+	Amount            *int64 `json:"amountFen"`
+	Category          string `json:"categoryId"`
+	Note              string `json:"note"`
+	Name              string `json:"name"`
+	ParentID          string `json:"parentId,omitempty"`
+	Month             string `json:"month"`
+	OpeningDate       string `json:"openingDate,omitempty"`
+	OpeningAmount     *int64 `json:"openingAmountFen,omitempty"`
 }
 
 func (m Mutation) matches(e Entry) bool {
 	return m.Date == e.Date && m.Type == e.Type && m.Amount != nil && *m.Amount == e.Amount &&
-		m.Category == e.CategoryID && strings.TrimSpace(m.Note) == e.Note
+		m.Category == e.CategoryID && strings.TrimSpace(m.Note) == e.Note &&
+		strings.TrimSpace(m.PortfolioAccount) == e.PortfolioAccount
 }
 
 func (m Mutation) matchesOpening(open Opening) bool {
@@ -145,7 +148,7 @@ func (b *Book) changeEntry(action string, m Mutation, now time.Time, today strin
 		}
 	}
 	stamp := now.UTC().Format(time.RFC3339Nano)
-	e := Entry{ID: m.ID, Date: m.Date, Type: m.Type, Amount: *m.Amount, CategoryID: m.Category, Note: strings.TrimSpace(m.Note), CreatedAt: stamp, UpdatedAt: stamp}
+	e := Entry{ID: m.ID, Date: m.Date, Type: m.Type, Amount: *m.Amount, CategoryID: m.Category, Note: strings.TrimSpace(m.Note), PortfolioAccount: strings.TrimSpace(m.PortfolioAccount), CreatedAt: stamp, UpdatedAt: stamp}
 	if index < 0 {
 		b.Entries = append(b.Entries, e)
 	} else {

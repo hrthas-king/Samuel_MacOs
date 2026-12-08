@@ -426,6 +426,11 @@ func Replay(ledger Ledger) (*ComputedState, error) {
 			Editable:    tx.Type == TxDeposit || tx.Type == TxWithdraw || tx.Type == TxBuy || tx.Type == TxSell || tx.Type == TxFXTransfer || tx.Type == TxManualValuation,
 			CorrectedAt: FormatSortableTimeStr(tx.CorrectedAt),
 		}
+		tv.BookkeepingEntryID = BookkeepingEntryID(tx.ID)
+		if tv.BookkeepingEntryID != "" {
+			tv.TypeLabel = "投资转入"
+			tv.Editable = false
+		}
 		if tv.CorrectedAt != "" {
 			tv.Status = "已纠错重算"
 		}
@@ -1100,6 +1105,11 @@ func (s *Service) commitLocked(candidate Ledger) error {
 func (s *Service) ResetCorruptFile() (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for _, tx := range s.ledger.Transactions {
+		if BookkeepingEntryID(tx.ID) != "" {
+			return "", errManagedByBookkeeping
+		}
+	}
 	backup := ""
 	if _, err := os.Stat(s.path); err == nil {
 		backup = fmt.Sprintf("%s.corrupt-%s", s.path, s.nowFn().Format("20060102-150405"))

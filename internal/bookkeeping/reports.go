@@ -66,6 +66,9 @@ func (b Book) aggregate(today string) aggregates {
 		t := a.months[m]
 		t.add(e)
 		a.months[m] = t
+		if e.Type == InvestmentTransfer {
+			continue
+		}
 		target := a.expenses
 		if e.Type == Income {
 			target = a.incomes
@@ -88,7 +91,7 @@ func (b Book) aggregate(today string) aggregates {
 }
 
 func (a aggregates) balance(b Book, date string) *int64 {
-	if b.Opening.Amount == nil || date < b.Opening.Date {
+	if b.InvestmentIssue != "" || b.Opening.Amount == nil || date < b.Opening.Date {
 		return nil
 	}
 	n := sort.Search(len(a.dates), func(i int) bool { return a.dates[i] > date })
@@ -209,10 +212,11 @@ func (a aggregates) yearReport(b Book, year int, today string) ([]Point, Totals,
 			closing = p.Cash
 			annual.Income += t.Income
 			annual.Expense += t.Expense
+			annual.Investment += t.Investment
+			annual.Net += t.Net
 		}
 		months = append(months, p)
 	}
-	annual.Net = annual.Income - annual.Expense
 	return months, annual, closing
 }
 

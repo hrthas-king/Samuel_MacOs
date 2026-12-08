@@ -12,9 +12,10 @@ import (
 const (
 	SchemaVersion = 1
 	// Bound all displayed totals to 15 significant cents so spreadsheets can round-trip them.
-	MaxFen  int64 = 999_999_999_999_999
-	Income        = "income"
-	Expense       = "expense"
+	MaxFen             int64 = 999_999_999_999_999
+	Income                   = "income"
+	Expense                  = "expense"
+	InvestmentTransfer       = "investment_transfer"
 )
 
 type Opening struct {
@@ -31,24 +32,28 @@ type Category struct {
 	Archived bool   `json:"archived"`
 }
 type Entry struct {
-	ID         string `json:"id"`
-	Date       string `json:"date"`
-	Type       string `json:"type"`
-	Amount     int64  `json:"amountFen"`
-	CategoryID string `json:"categoryId"`
-	Note       string `json:"note"`
-	CreatedAt  string `json:"createdAt"`
-	UpdatedAt  string `json:"updatedAt"`
+	ID               string `json:"id"`
+	Date             string `json:"date"`
+	Type             string `json:"type"`
+	Amount           int64  `json:"amountFen"`
+	CategoryID       string `json:"categoryId"`
+	Note             string `json:"note"`
+	PortfolioAccount string `json:"portfolioAccount,omitempty"`
+	CreatedAt        string `json:"createdAt"`
+	UpdatedAt        string `json:"updatedAt"`
 }
 type Book struct {
-	Version    int              `json:"schemaVersion"`
-	Revision   int64            `json:"revision"`
-	Currency   string           `json:"currency"`
-	Zone       string           `json:"timeZone"`
-	Opening    Opening          `json:"opening"`
-	Categories []Category       `json:"categories"`
-	Entries    []Entry          `json:"entries"`
-	Budgets    map[string]int64 `json:"budgets"`
+	Version           int              `json:"schemaVersion"`
+	Revision          int64            `json:"revision"`
+	Currency          string           `json:"currency"`
+	Zone              string           `json:"timeZone"`
+	Opening           Opening          `json:"opening"`
+	Categories        []Category       `json:"categories"`
+	Entries           []Entry          `json:"entries"`
+	Budgets           map[string]int64 `json:"budgets"`
+	PortfolioRevision *int64           `json:"-"`
+	PortfolioAccounts []string         `json:"-"`
+	InvestmentIssue   string           `json:"-"`
 }
 
 func defaultCategories() []Category {
@@ -182,7 +187,11 @@ func (b Book) Validate() error {
 	ids := make(map[string]bool, len(b.Entries))
 	for _, e := range b.Entries {
 		c, ok := cats[e.CategoryID]
-		if !ok || c.Type != e.Type || !validID(e.ID) || ids[e.ID] || !validPeriod(e.Date, time.DateOnly) ||
+		validCategory := ok && c.Type == e.Type && e.PortfolioAccount == ""
+		if e.Type == InvestmentTransfer {
+			validCategory = e.CategoryID == "" && strings.TrimSpace(e.PortfolioAccount) != ""
+		}
+		if !validCategory || !validID(e.ID) || ids[e.ID] || !validPeriod(e.Date, time.DateOnly) ||
 			e.Amount <= 0 || e.Amount > MaxFen || utf8.RuneCountInString(e.Note) > 500 {
 			return errors.New("日期、金额或分类无效 / Invalid entry date, amount or category")
 		}

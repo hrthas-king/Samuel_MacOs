@@ -226,6 +226,7 @@ struct TransactionView: Decodable, Identifiable {
     let note: String?
     let editable: Bool
     let correctedAt: String?
+    let bookkeepingEntryId: String?
 }
 
 struct PortfolioSnapshot: Decodable {

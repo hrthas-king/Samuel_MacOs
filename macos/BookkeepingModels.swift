@@ -17,9 +17,15 @@ struct BookCategory: Decodable, Identifiable {
 struct BookEntry: Decodable, Identifiable {
     let id, type, date, categoryId, note: String
     let amountFen: Int64
+    let portfolioAccount: String?
+    static let investmentTransferType = "investment_transfer"
+    var isInvestmentTransfer: Bool { type == Self.investmentTransferType }
 }
 struct BookTotals: Decodable {
     let incomeFen, expenseFen, netFen: Int64
+    let investmentFen: Int64?
+    var investment: Int64 { investmentFen ?? 0 }
+    var cashOut: Int64 { expenseFen + investment }
 }
 struct BookBudget: Decodable {
     let usedFen: Int64
@@ -51,6 +57,9 @@ struct BookSnapshot: Decodable {
     let entries: [BookEntry], dayTotals: [String: BookTotals], count: Int, offset: Int, pageSize: Int
     let days, months: [BookPoint], shares: [BookShare]
     let expenseBreakdown, incomeBreakdown, annualExpenseBreakdown, annualIncomeBreakdown: [BookCategorySummary]?
+    let portfolioRevision: Int64?
+    let portfolioAccounts: [String]?
+    let investmentIssue: String?
     func category(_ id: String, _ en: Bool) -> String {
         categories.first(where: { $0.id == id })?.label(en) ?? id
     }
@@ -156,21 +165,30 @@ final class BookStore: ObservableObject {
     }
     private func accept(_ view: BookSnapshot) {
         // A late query must not replace a successfully saved revision.
-        if let old = snapshot, old.revision > view.revision { return }
+        if let old = snapshot {
+            if old.revision > view.revision { return }
+            if old.revision == view.revision, let previous = old.portfolioRevision, let received = view.portfolioRevision,
+               previous > received { return }
+        }
         snapshot = view
     }
-    func change(_ action: String, _ fields: [String: Any], revision: Int64) async throws {
+    func change(_ action: String, _ fields: [String: Any], revision: Int64, portfolioRevision: Int64? = nil) async throws {
         guard !saving else { throw CancellationError() }
         saving = true
         defer { saving = false }
         let current = selection
         var data = fields
         data["expectedRevision"] = revision
+        data["expectedPortfolioRevision"] = portfolioRevision
         data["query"] = current.payload
         do {
             let rep = try await feed.bookkeepingCall(action, data)
-            if current == selection, let view = rep.view { accept(view) }
-            else { await refresh() }
+            if current == selection, let view = rep.view {
+                requestNumber += 1
+                accept(view)
+            } else {
+                await refresh()
+            }
             message = nil
         } catch {
             await refresh()

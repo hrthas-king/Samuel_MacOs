@@ -1156,6 +1156,7 @@ struct LedgerSheet: View {
     let english: Bool
     let upIsRed: Bool
     let onEdit: (TransactionView) -> Void
+    let onBookkeeping: () -> Void
     let onClose: () -> Void
 
     @ViewState private var filterAccount = ""
@@ -1192,10 +1193,12 @@ struct LedgerSheet: View {
                 ScrollView {
                     LazyVStack(spacing: 6) {
                         ForEach(txs) { tx in
+                            let investment = tx.bookkeepingEntryId != nil
+                            let kind = investment ? tr("投资转入", "Investment transfer") : tx.typeLabel
                             HStack(alignment: .top, spacing: 8) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(spacing: 6) {
-                                        Text(tx.typeLabel).font(.caption.bold())
+                                        Text(kind).font(.caption.bold())
                                             .padding(.horizontal, 6).padding(.vertical, 2)
                                             .background(Color.accentColor.opacity(0.14), in: Capsule())
                                         Text(tx.account).font(.callout.weight(.medium))
@@ -1234,7 +1237,11 @@ struct LedgerSheet: View {
                                             .foregroundStyle(amountsHidden ? .secondary : changeTint(r, upIsRed))
                                     }
                                     HStack(spacing: 6) {
-                                        if tx.editable {
+                                        if investment {
+                                            Button(tr("打开记账", "Open bookkeeping"), action: onBookkeeping)
+                                                .controlSize(.mini)
+                                                .help(tr("在记账里修改或撤销这笔转入", "Edit or undo this transfer in Bookkeeping"))
+                                        } else if tx.editable {
                                             Button(tr("纠错", "Edit")) { onEdit(tx) }.controlSize(.mini)
                                             Button(tr("撤销", "Undo")) {
                                                 Task {

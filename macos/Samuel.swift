@@ -80,7 +80,10 @@ final class SamuelDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, 
             win.delegate = self
             win.appearance = NSApp.appearance
             win.title = (feed.frame?.tr("我的持仓", "My Portfolio") ?? "我的持仓") + " · " + SamuelVersion.display
-            win.contentViewController = NSHostingController(rootView: PortfolioView(feed: feed, aiStore: portfolioAI, hostWindow: { [weak win] in win }))
+            win.contentViewController = NSHostingController(rootView: PortfolioView(
+                feed: feed, aiStore: portfolioAI, hostWindow: { [weak win] in win },
+                openBookkeeping: { [weak self] in self?.openBookkeepingWindow() }
+            ))
             win.setContentSize(NSSize(width: w, height: h))
             win.center()
             portfolioWindow = win
@@ -104,7 +107,10 @@ final class SamuelDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, 
             win.delegate = self
             win.appearance = NSApp.appearance
             win.title = (feed.frame?.tr("记账", "Bookkeeping") ?? "记账") + " · " + SamuelVersion.display
-            win.contentViewController = NSHostingController(rootView: BookkeepingView(feed: feed, hostWindow: { [weak win] in win }))
+            win.contentViewController = NSHostingController(rootView: BookkeepingView(
+                feed: feed, hostWindow: { [weak win] in win },
+                openPortfolio: { [weak self] in self?.openPortfolioWindow() }
+            ))
             win.center()
             bookkeepingWindow = win
         }

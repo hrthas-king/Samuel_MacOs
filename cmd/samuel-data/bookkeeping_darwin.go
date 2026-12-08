@@ -9,15 +9,17 @@ import (
 	"time"
 
 	"github.com/hrthas-king/Samuel/internal/bookkeeping"
+	"github.com/hrthas-king/Samuel/internal/portfolio"
 	"github.com/hrthas-king/Samuel/internal/xlsx"
 )
 
 type bookReply struct {
-	ReqID string                `json:"reqId"`
-	OK    bool                  `json:"ok"`
-	Error string                `json:"error,omitempty"`
-	View  *bookkeeping.Snapshot `json:"view,omitempty"`
-	Token string                `json:"token,omitempty"`
+	ReqID             string                `json:"reqId"`
+	OK                bool                  `json:"ok"`
+	Error             string                `json:"error,omitempty"`
+	View              *bookkeeping.Snapshot `json:"view,omitempty"`
+	Token             string                `json:"token,omitempty"`
+	investmentChanged bool
 }
 type bookEnvelope struct {
 	Reply bookReply `json:"bookkeepingReply"`
@@ -44,8 +46,11 @@ type bookWorker struct {
 	pins   map[string]pinnedBook
 }
 
-func newBookWorker() *bookWorker {
-	w := &bookWorker{make(chan command, 32), make(chan bookEnvelope, 32), bookkeeping.Store{Path: bookkeeping.Path()}, map[string]pinnedBook{}}
+func newBookWorker(svc *portfolio.Service) *bookWorker {
+	w := &bookWorker{
+		input: make(chan command, 32), output: make(chan bookEnvelope, 32),
+		store: bookkeeping.Store{Path: bookkeeping.Path(), Portfolio: svc}, pins: map[string]pinnedBook{},
+	}
 	go func() {
 		for cmd := range w.input {
 			rep, err := w.handle(cmd)
@@ -98,7 +103,8 @@ func (w *bookWorker) handle(cmd command) (bookReply, error) {
 		return rep, err
 	}
 	if action == "pin_export" {
-		if r.Expected == nil || *r.Expected != b.Revision {
+		portfolioChanged := r.ExpectedPortfolio != nil && (b.PortfolioRevision == nil || *b.PortfolioRevision != *r.ExpectedPortfolio)
+		if r.Expected == nil || *r.Expected != b.Revision || portfolioChanged {
 			return rep, errors.New("导出前请刷新账本 / Refresh before export")
 		}
 		if len(w.pins) >= 8 || cmd.ReqID == "" {
@@ -113,5 +119,7 @@ func (w *bookWorker) handle(cmd command) (bookReply, error) {
 		return rep, err
 	}
 	rep.View = &view
+	rep.investmentChanged = action != "query" && r.ExpectedPortfolio != nil &&
+		b.PortfolioRevision != nil && *r.ExpectedPortfolio != *b.PortfolioRevision
 	return rep, nil
 }

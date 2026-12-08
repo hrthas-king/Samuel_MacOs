@@ -21,12 +21,14 @@ struct BookkeepingSheet: View {
     @ViewState private var primaryCategory: String
     @ViewState private var category: String
     @ViewState private var note: String
+    @ViewState private var portfolioAccount: String
     @ViewState private var shiftedOpeningAmount = ""
     @ViewState private var categoryName = ""
     @ViewState private var newParentId = ""
     @ViewState private var renaming: String?
     @ViewState private var error: String?
     @ViewState private var revision: Int64
+    @ViewState private var portfolioRevision: Int64?
     @ViewState private var newID = UUID().uuidString
     @FocusState private var focusAmount: Bool
 
@@ -34,11 +36,13 @@ struct BookkeepingSheet: View {
         self.store = store; self.route = route; self.en = en
         let v = route.view
         var input: Int64?, day = v.today, kind = "expense", cat = "", rootCat = "", memo = ""
+        var account = v.portfolioAccounts?.first ?? ""
         switch route.kind {
         case .entry(let row):
             if let row {
                 input = row.amountFen; day = row.date; kind = row.type; cat = row.categoryId; memo = row.note
                 rootCat = v.rootCategoryId(for: row.categoryId)
+                account = row.portfolioAccount ?? account
             }
         case .budget: input = v.budget.limitFen
         case .opening:
@@ -56,7 +60,10 @@ struct BookkeepingSheet: View {
         _type = ViewState(initialValue: kind)
         _primaryCategory = ViewState(initialValue: rootCat)
         _category = ViewState(initialValue: cat)
-        _note = ViewState(initialValue: memo); _revision = ViewState(initialValue: v.revision)
+        _note = ViewState(initialValue: memo)
+        _portfolioAccount = ViewState(initialValue: account)
+        _revision = ViewState(initialValue: v.revision)
+        _portfolioRevision = ViewState(initialValue: v.portfolioRevision)
         _date = ViewState(initialValue: BookFormat.formatter(v.timeZone).date(from: day) ?? Date())
     }
     private func tr(_ zh: String, _ eng: String) -> String { en ? eng : zh }
@@ -67,6 +74,15 @@ struct BookkeepingSheet: View {
             return selectedDay < snapshot.opening.date
         }
         return false
+    }
+    private var isInvestment: Bool { type == BookEntry.investmentTransferType }
+    private var editingInvestment: Bool {
+        guard case .entry(let row) = route.kind else { return false }
+        return row?.isInvestmentTransfer == true
+    }
+    private var allowsInvestment: Bool {
+        guard case .entry(let row) = route.kind else { return false }
+        return row == nil || editingInvestment
     }
     private var title: String {
         switch route.kind {
@@ -84,7 +100,11 @@ struct BookkeepingSheet: View {
                 typePicker
                 amountField
                 dateField
-                if needsOpeningShift {
+                if needsOpeningShift && isInvestment {
+                    Text(tr("这笔投资转入早于期初日期。请先在账本设置中前移期初。",
+                            "This transfer precedes the opening date. Update opening cash in Ledger settings first."))
+                        .font(.caption).foregroundStyle(.orange)
+                } else if needsOpeningShift {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(tr("所选日期早于当前期初（\(snapshot.opening.date)）。保存此流水须同时将期初基准日前移至 \(selectedDay)，并确认该日首笔流水前的余额：",
                                 "Selected date precedes the confirmed opening (\(snapshot.opening.date)). Confirm the cash balance before this entry to shift opening back to \(selectedDay):"))
@@ -97,28 +117,10 @@ struct BookkeepingSheet: View {
                     .padding(10)
                     .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
                 }
-                let rootOptions = entryPrimaryOptions(row: row)
-                Picker(tr("一级分类", "Category"), selection: Binding(
-                    get: { primaryCategory },
-                    set: { newRoot in
-                        primaryCategory = newRoot
-                        if let row, snapshot.rootCategoryId(for: row.categoryId) == newRoot {
-                            category = row.categoryId
-                        } else {
-                            category = snapshot.secondaryCategories(parentId: newRoot).first?.id ?? newRoot
-                        }
-                    }
-                )) {
-                    ForEach(rootOptions) { c in
-                        Text(c.label(en) + (c.archived ? tr("（归档）", " (archived)") : "")).tag(c.id)
-                    }
-                }
-                let subOptions = entrySecondaryOptions(parentId: primaryCategory, row: row)
-                Picker(tr("二级分类", "Subcategory"), selection: $category) {
-                    ForEach(subOptions) { sub in
-                        Text(sub.label(en) + (sub.archived ? tr("（归档）", " (archived)") : "")).tag(sub.id)
-                    }
-                    Text(tr("不细分（仅一级）", "Direct (primary only)")).tag(primaryCategory)
+                if isInvestment {
+                    investmentFields
+                } else {
+                    entryCategories(row)
                 }
                 TextField(tr("备注（可选）", "Note (optional)"), text: $note).textFieldStyle(.roundedBorder)
             case .opening:
@@ -149,6 +151,48 @@ struct BookkeepingSheet: View {
         .environment(\.timeZone, TimeZone(identifier: route.view.timeZone) ?? .current)
         .onAppear { if case .entry = route.kind { focusAmount = true } }
     }
+    @ViewBuilder
+    private func entryCategories(_ row: BookEntry?) -> some View {
+        let rootOptions = entryPrimaryOptions(row: row)
+        Picker(tr("一级分类", "Category"), selection: Binding(
+            get: { primaryCategory },
+            set: { newRoot in
+                primaryCategory = newRoot
+                if let row, snapshot.rootCategoryId(for: row.categoryId) == newRoot {
+                    category = row.categoryId
+                } else {
+                    category = snapshot.secondaryCategories(parentId: newRoot).first?.id ?? newRoot
+                }
+            }
+        )) {
+            ForEach(rootOptions) { c in
+                Text(c.label(en) + (c.archived ? tr("（归档）", " (archived)") : "")).tag(c.id)
+            }
+        }
+        let subOptions = entrySecondaryOptions(parentId: primaryCategory, row: row)
+        Picker(tr("二级分类", "Subcategory"), selection: $category) {
+            ForEach(subOptions) { sub in
+                Text(sub.label(en) + (sub.archived ? tr("（归档）", " (archived)") : "")).tag(sub.id)
+            }
+            Text(tr("不细分（仅一级）", "Direct (primary only)")).tag(primaryCategory)
+        }
+    }
+
+    private var investmentFields: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let accounts = snapshot.portfolioAccounts, !accounts.isEmpty {
+                Picker(tr("转入持仓账户", "Portfolio account"), selection: $portfolioAccount) {
+                    ForEach(accounts, id: \.self) { Text($0).tag($0) }
+                }
+                Text(tr("从记账现金转到该账户的人民币余额，并增加累计净投入。消费和预算单独统计。",
+                        "Moves ledger cash into this account as a CNY deposit and increases net invested capital. Spending and budgets are tracked separately."))
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text(tr("持仓账本暂不可用", "Portfolio ledger unavailable")).font(.callout).foregroundStyle(.orange)
+            }
+        }
+    }
+
     private var amountField: some View {
         HStack {
             Text(tr("金额（元）", "Amount (CNY)"))
@@ -162,7 +206,12 @@ struct BookkeepingSheet: View {
         Picker(tr("类型", "Type"), selection: $type) {
             Text(tr("支出", "Expense")).tag("expense")
             Text(tr("收入", "Income")).tag("income")
-        }.pickerStyle(.segmented).onChange(of: type) { value in
+            if allowsInvestment {
+                Text(tr("投资转入", "Investment transfer")).tag(BookEntry.investmentTransferType)
+            }
+        }.pickerStyle(.segmented)
+        .disabled(editingInvestment)
+        .onChange(of: type) { value in
             let nextRoot = snapshot.primaryCategories(type: value).first?.id ?? ""
             primaryCategory = nextRoot
             category = snapshot.secondaryCategories(parentId: nextRoot).first?.id ?? nextRoot
@@ -237,9 +286,23 @@ struct BookkeepingSheet: View {
         let text = amount.trimmingCharacters(in: .whitespacesAndNewlines)
         switch route.kind {
         case .entry(let row):
-            guard let fen = BookFormat.parse(text), fen > 0, !category.isEmpty else { invalidAmount(); return }
+            guard let fen = BookFormat.parse(text), fen > 0 else { invalidAmount(); return }
+            if isInvestment {
+                guard snapshot.portfolioAccounts?.contains(portfolioAccount) == true else {
+                    error = tr("请选择可用的持仓账户。", "Select an available portfolio account.")
+                    return
+                }
+                guard !needsOpeningShift else {
+                    error = tr("请先在账本设置中前移期初日期。", "Update the opening date in Ledger settings first.")
+                    return
+                }
+            } else if category.isEmpty {
+                error = tr("请选择一个分类。", "Select a category.")
+                return
+            }
             var fields: [String: Any] = ["id": row?.id ?? newID, "type": type, "date": day,
-                                         "amountFen": fen, "categoryId": category, "note": note]
+                                         "amountFen": fen, "categoryId": isInvestment ? "" : category, "note": note]
+            if isInvestment { fields["portfolioAccount"] = portfolioAccount }
             if needsOpeningShift {
                 let openText = shiftedOpeningAmount.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !openText.isEmpty, let openFen = BookFormat.parse(openText, signed: true) else {
@@ -268,9 +331,11 @@ struct BookkeepingSheet: View {
         error = nil
         Task {
             do {
-                try await store.change(action, fields, revision: revision)
+                try await store.change(action, fields, revision: revision, portfolioRevision: portfolioRevision)
                 if keepOpen {
-                    revision = snapshot.revision; categoryName = ""; renaming = nil; newID = UUID().uuidString
+                    revision = snapshot.revision
+                    portfolioRevision = snapshot.portfolioRevision
+                    categoryName = ""; renaming = nil; newID = UUID().uuidString
                 } else {
                     if action == "add", let d = fields["date"] as? String { store.month(String(d.prefix(7))) }
                     dismiss()

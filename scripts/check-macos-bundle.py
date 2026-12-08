@@ -297,15 +297,15 @@ with TemporaryDirectory() as tmp:
         env={**offline, "SAMUEL_CONFIG": str(book_cfg)},
         text=True,
     )
-    def send_book(action, payload, req_id):
-        bproc.stdin.write(json.dumps({"action": action, "reqId": req_id, "payload": payload}) + "\n")
+    def send_book(action, payload, req_id, envelope="bookkeepingReply", **fields):
+        bproc.stdin.write(json.dumps({"action": action, "reqId": req_id, "payload": payload, **fields}) + "\n")
         bproc.stdin.flush()
         while True:
             line = bproc.stdout.readline()
             assert line, f"helper exited while waiting for {req_id}"
             obj = json.loads(line)
-            if "bookkeepingReply" in obj and obj["bookkeepingReply"].get("reqId") == req_id:
-                return obj["bookkeepingReply"]
+            if envelope in obj and obj[envelope].get("reqId") == req_id:
+                return obj[envelope]
 
     def q(month, year=2026):
         return {"timeZone": "Asia/Shanghai", "month": month, "year": year, "type": "", "categoryId": "", "search": "", "offset": 0}
@@ -353,6 +353,66 @@ with TemporaryDirectory() as tmp:
 
     bwrite = send_book("bookkeeping_write_export", {"token": bpin["token"], "path": str(book_xlsx)}, "bkwrite")
     assert bwrite["ok"]
+    # A single CNY transfer from household cash must appear in both windows.
+    basis = b8["view"]
+    transfer = {
+        "expectedRevision": basis["revision"], "expectedPortfolioRevision": basis["portfolioRevision"],
+        "id": "fund-investment", "type": "investment_transfer", "date": "2026-02-02",
+        "amountFen": 25000, "portfolioAccount": basis["portfolioAccounts"][0],
+        "note": "Investment savings", "query": q("2026-02"),
+    }
+    saved = send_book("bookkeeping_add", transfer, "bki1")
+    assert saved["ok"], saved.get("error")
+    household = saved["view"]
+    assert household["cashFen"] == 95000
+    assert household["monthly"] == {"incomeFen": 0, "expenseFen": 0, "investmentFen": 25000, "netFen": -25000}
+    assert household["budget"]["usedFen"] == 0 and household["expenseBreakdown"] == []
+    again = send_book("bookkeeping_add", transfer, "bki2")
+    assert again["ok"] and again["view"]["portfolioRevision"] == household["portfolioRevision"]
+
+    position = send_book("portfolio_snapshot", {}, "bkip", envelope="portfolioReply")["snapshot"]
+    linked = [row for row in position.get("transactions", []) if row.get("bookkeepingEntryId") == transfer["id"]]
+    assert len(linked) == 1 and not linked[0]["editable"] and linked[0]["cashDeltaCny"] == 250
+    assert position["summary"]["netInvestedCny"] == 250 and position["summary"]["cashTotalCny"] == 250
+    protected = send_book("portfolio_delete_tx", {}, "bkipd", envelope="portfolioReply", value=linked[0]["id"])
+    assert not protected["ok"]
+
+    edit = {**transfer, "expectedPortfolioRevision": household["portfolioRevision"],
+            "date": "2026-03-02", "amountFen": 30000, "query": q("2026-03")}
+    revised = send_book("bookkeeping_edit", edit, "bki3")
+    assert revised["ok"], revised.get("error")
+    edited = revised["view"]
+    assert edited["cashFen"] == 90000 and edited["monthly"]["investmentFen"] == 30000
+    assert edited["months"][1]["totals"]["investmentFen"] == 0
+    position = send_book("portfolio_snapshot", {}, "bkip3", envelope="portfolioReply")["snapshot"]
+    linked = [row for row in position.get("transactions", []) if row.get("bookkeepingEntryId") == transfer["id"]]
+    assert len(linked) == 1 and linked[0]["cashDeltaCny"] == 300
+
+    linked_export = send_book("bookkeeping_pin_export", {
+        "expectedRevision": edited["revision"], "expectedPortfolioRevision": edited["portfolioRevision"],
+        "scope": "year", "period": "2026", "query": q("2026-03"),
+    }, "bkipin")
+    assert linked_export["ok"]
+    undone = send_book("bookkeeping_delete", {
+        "expectedRevision": edited["revision"], "expectedPortfolioRevision": edited["portfolioRevision"],
+        "id": transfer["id"], "query": q("2026-03"),
+    }, "bki4")
+    assert undone["ok"] and undone["view"]["cashFen"] == 120000 and undone["view"]["annual"]["investmentFen"] == 0
+    position = send_book("portfolio_snapshot", {}, "bkip4", envelope="portfolioReply")["snapshot"]
+    assert not any(row.get("bookkeepingEntryId") == transfer["id"] for row in position.get("transactions", []))
+    assert not any(row["id"] == transfer["id"] for row in json.loads(book_file.read_text())["entries"])
+
+    transfer_workbook = Path(tmp) / "investment-transfer.xlsx"
+    transfer_written = send_book("bookkeeping_write_export", {
+        "token": linked_export["token"], "path": str(transfer_workbook),
+    }, "bkiwrite")
+    assert transfer_written["ok"]
+    with zipfile.ZipFile(transfer_workbook) as exported:
+        strings = [el.text or "" for el in ET.fromstring(exported.read("xl/sharedStrings.xml")).iter(
+            "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}t")]
+        assert {"投资转入", "投资转入（元）", "花销（元）", "转入持仓账户", transfer["portfolioAccount"]} <= set(strings)
+    subprocess.run([app, "--check-bookkeeping"], input=json.dumps({"bookkeepingReply": revised}) + "\n",
+                   text=True, check=True)
     bproc.stdin.close()
     assert bproc.wait(timeout=10) == 0
 

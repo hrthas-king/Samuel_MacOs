@@ -92,26 +92,36 @@ struct BookkeepingReports: View {
     let v: BookSnapshot, annual: Bool, en: Bool
     private func tr(_ zh: String, _ eng: String) -> String { en ? eng : zh }
     private var income: BookSeries { BookSeries(name: tr("收入", "Income"), color: .teal, value: { $0.totals?.incomeFen }) }
-    private var expense: BookSeries { BookSeries(name: tr("支出", "Expense"), color: .orange, value: { $0.totals?.expenseFen }) }
-    private var net: BookSeries { BookSeries(name: tr("净结余", "Net"), color: .indigo, value: { $0.totals?.netFen }) }
+    private var expense: BookSeries { BookSeries(name: tr("花销", "Spending"), color: .orange, value: { $0.totals?.expenseFen }) }
+    private var investment: BookSeries { BookSeries(name: tr("投资转入", "Investment transfer"), color: .purple, value: { $0.totals?.investment }) }
+    private var net: BookSeries { BookSeries(name: tr("净现金流", "Net cash flow"), color: .indigo, value: { $0.totals?.netFen }) }
+    private var cashFlowSeries: [BookSeries] {
+        var series = [income, expense]
+        if v.investmentIssue == nil {
+            if (annual ? v.annual : v.monthly).investment > 0 { series.append(investment) }
+            if annual { series.append(net) }
+        }
+        return series
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if annual {
                 HStack {
                     annualCard(tr("年度总收入", "Annual income"), v.annual.incomeFen)
-                    annualCard(tr("年度总支出", "Annual spending"), v.annual.expenseFen)
-                    annualCard(tr("年度净结余", "Annual net"), v.annual.netFen)
+                    annualCard(tr("年度花销", "Annual spending"), v.annual.expenseFen)
+                    annualCard(tr("年度投资转入", "Annual investment"), v.investmentIssue == nil ? v.annual.investment : nil)
+                    annualCard(tr("年度净现金流", "Annual cash flow"), v.investmentIssue == nil ? v.annual.netFen : nil)
                     annualCard(tr("期末现金", "Closing cash"), v.yearCashFen)
                 }
-                BookLineChart(title: tr("每月收支与净结余", "Monthly income, spending and net"), points: v.months,
-                              series: [income, expense, net], en: en)
+                BookLineChart(title: tr("每月现金流", "Monthly cash flow"), points: v.months,
+                              series: cashFlowSeries, en: en)
                 BookLineChart(title: tr("总现金走势 · 月末余额", "Cash balance at month end"), points: v.months,
                               series: [BookSeries(name: tr("现金", "Cash"), color: .accentColor, value: { $0.cashFen })],
                               en: en, includeZero: false)
                 breakdownCard(title: tr("年度支出明细（一级 / 二级）", "Annual spending breakdown"), groups: v.annualExpenseBreakdown ?? [], tint: .orange, emptyText: tr("本年暂无支出", "No spending this year"))
                 breakdownCard(title: tr("年度收入明细（一级 / 二级）", "Annual income breakdown"), groups: v.annualIncomeBreakdown ?? [], tint: .teal, emptyText: tr("本年暂无收入", "No income this year"))
             } else {
-                BookLineChart(title: tr("每日收支", "Daily income and spending"), points: v.days, series: [income, expense], en: en)
+                BookLineChart(title: tr("每日现金流", "Daily cash flow"), points: v.days, series: cashFlowSeries, en: en)
                 breakdownCard(title: tr("支出分类明细（一级 / 二级）", "Spending by category"), groups: monthlyExpenseGroups, tint: .orange, emptyText: tr("本月暂无支出", "No spending this month"))
                 breakdownCard(title: tr("收入分类明细（一级 / 二级）", "Income by category"), groups: v.incomeBreakdown ?? [], tint: .teal, emptyText: tr("本月暂无收入", "No income this month"))
             }
