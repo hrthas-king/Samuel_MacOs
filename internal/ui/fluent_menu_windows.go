@@ -146,7 +146,7 @@ func (u *UI) showFluentMenu(menu uintptr, at point, commands map[Action]customMe
 	if len(entries) == 0 {
 		return false
 	}
-	s := &fluentMenu{u: u, commands: commands, visual: newFluentVisuals(u.dpiScale, systemFluentColors())}
+	s := &fluentMenu{u: u, commands: commands, visual: newFluentVisuals(u.dpiScale, themeFluentColors(u.cfg.Theme))}
 	u.flyout = s
 	if !s.open(entries, at, nil) {
 		s.close()

@@ -1,4 +1,4 @@
-//go:build darwin
+//go:build darwin || windows
 
 package sentinel
 
@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -198,21 +199,25 @@ func TestSettingsUseSamePrivateStoreAndRedactKeys(t *testing.T) {
 	}
 	info, _ := os.Stat(path)
 	raw, _ := os.ReadFile(path)
-	if info.Mode().Perm() != 0600 || !strings.Contains(string(raw), "# user note") {
+	if (runtime.GOOS != "windows" && info.Mode().Perm() != 0600) || !strings.Contains(string(raw), "# user note") {
 		t.Fatal("permissions or unrelated settings lost")
 	}
-	if err := cmd("set", `{"backend":"agy","agyPath":"/usr/local/bin/agy","agyModel":"gemini-3.8-flash-high","apiKey":""}`); err != nil {
+	agyPath := filepath.Join(dir, "agy")
+	agyJSON, _ := json.Marshal(agyPath)
+	if err := cmd("set", `{"backend":"agy","agyPath":`+string(agyJSON)+`,"agyModel":"gemini-3.8-flash-high","apiKey":""}`); err != nil {
 		t.Fatal(err)
 	}
 	env, _ = settings(dir)
-	if cli, ok := configuredModel(nil, env).(CLIModel); !ok || cli.Tool != "agy" || cli.Path != "/usr/local/bin/agy" || cli.Model != "gemini-3.8-flash-high" || env["FRED_API_KEY"] != "private-fred" || preferences(env).HasAPIKey {
+	if cli, ok := configuredModel(nil, env).(CLIModel); !ok || cli.Tool != "agy" || cli.Path != agyPath || cli.Model != "gemini-3.8-flash-high" || env["FRED_API_KEY"] != "private-fred" || preferences(env).HasAPIKey {
 		t.Fatal("agy CLI selection or model patch", cli)
 	}
-	if err := cmd("set", `{"backend":"opencode","opencodePath":"/usr/local/bin/opencode","opencodeModel":"opencode/deepseek-v4.1-flash-free"}`); err != nil {
+	openCodePath := filepath.Join(dir, "opencode")
+	openCodeJSON, _ := json.Marshal(openCodePath)
+	if err := cmd("set", `{"backend":"opencode","opencodePath":`+string(openCodeJSON)+`,"opencodeModel":"opencode/deepseek-v4.1-flash-free"}`); err != nil {
 		t.Fatal(err)
 	}
 	env, _ = settings(dir)
-	if cli, ok := configuredModel(nil, env).(CLIModel); !ok || cli.Tool != "opencode" || cli.Path != "/usr/local/bin/opencode" || cli.Model != "opencode/deepseek-v4.1-flash-free" {
+	if cli, ok := configuredModel(nil, env).(CLIModel); !ok || cli.Tool != "opencode" || cli.Path != openCodePath || cli.Model != "opencode/deepseek-v4.1-flash-free" {
 		t.Fatal("opencode CLI selection", cli)
 	}
 	if err := cmd("set", `{"backend":"claude","claudeModel":"sonnet"}`); err != nil {
@@ -240,6 +245,9 @@ func TestSettingsUseSamePrivateStoreAndRedactKeys(t *testing.T) {
 }
 
 func TestLocalCLITransportsUseStdinAndValidatedReports(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell mock CLI test runs on Unix")
+	}
 	dir := t.TempDir()
 	t.Setenv("SAMUEL_MOCK_CLI_DIR", dir)
 	t.Setenv("OPENAI_API_KEY", "must-not-reach-cli")
@@ -407,6 +415,13 @@ fi
 			if strings.Contains(log.String(), "private") || strings.ContainsRune(log.String(), '\x1b') {
 				t.Fatalf("%s leaked an unselected field or terminal control: %q", tc.tool, log.String())
 			}
+			log.Reset()
+			model.progress = &cliProgress{output: &log, stagesOnly: true}
+			result = analyze(context.Background(), in, model)
+			if result.Mode != "llm" || !strings.Contains(log.String(), "CLI analysis") ||
+				strings.Contains(log.String(), " progress") || strings.Contains(log.String(), "private") {
+				t.Fatalf("%s should keep the report and only show stages in privacy mode: %q", tc.tool, log.String())
+			}
 		}
 	})
 	if err := os.WriteFile(path, []byte("#!/bin/sh\nsleep 20\n"), 0700); err != nil {
@@ -424,6 +439,9 @@ fi
 }
 
 func TestAgyKeepsResultWhenProcessLingers(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell mock CLI test runs on Unix")
+	}
 	const script = `#!/bin/sh
 cat >/dev/null
 echo '{"event":"result","result":{"status":"SUCCESS","response":"{}"}}'

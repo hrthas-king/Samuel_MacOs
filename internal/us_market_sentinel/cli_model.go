@@ -1,4 +1,4 @@
-//go:build darwin
+//go:build darwin || windows
 
 package sentinel
 
@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -43,17 +42,7 @@ func (c CLIModel) executable() (string, error) {
 		return path, nil
 	}
 	home, _ := os.UserHomeDir()
-	candidates := []string{"/opt/homebrew/bin/" + c.Tool, "/usr/local/bin/" + c.Tool, filepath.Join(home, ".local", "bin", c.Tool)}
-	switch c.Tool {
-	case "codex":
-		candidates = append(candidates, "/Applications/Codex.app/Contents/Resources/codex", "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex")
-	case "claude":
-		candidates = append(candidates, filepath.Join(home, ".claude", "local", "claude"))
-	case "agy":
-		candidates = append(candidates, filepath.Join(home, ".gemini", "antigravity", "bin", "agy"))
-	case "opencode":
-		candidates = append(candidates, filepath.Join(home, ".opencode", "bin", "opencode"), filepath.Join(home, ".bun", "bin", "opencode"), "/Applications/OpenCode.app/Contents/MacOS/opencode")
-	}
+	candidates := cliCandidates(c.Tool, home)
 	for _, candidate := range candidates {
 		if path, err := exec.LookPath(candidate); err == nil {
 			return path, nil
@@ -190,15 +179,7 @@ func (c CLIModel) completeMessages(ctx context.Context, messages []message) ([]b
 	}
 	cmd.Stderr = io.Discard // model/tool diagnostics may contain credentials or the entire prompt
 	cmd.Env = cliEnv(path)
-	// CLI launchers may spawn a model worker. Cancel the complete process group.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error {
-		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		if err == syscall.ESRCH {
-			return os.ErrProcessDone
-		}
-		return err
-	}
+	configureCLIProcess(cmd)
 	cmd.WaitDelay = 2 * time.Second
 	if streamPipe != nil {
 		if err = cmd.Start(); err != nil {
@@ -259,9 +240,9 @@ func cliEnv(path string) []string {
 		}
 		env = append(env, item)
 	}
-	// GUI apps often lack Homebrew in PATH. Node-based CLI launchers need the
+	// GUI apps often lack Homebrew/npm in PATH. Node-based CLI launchers need the
 	// interpreter in the same tools directory as the selected executable.
-	paths := []string{filepath.Dir(path), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"}
+	paths := cliBasePaths(path)
 	for _, entry := range filepath.SplitList(os.Getenv("PATH")) {
 		if filepath.IsAbs(entry) {
 			paths = append(paths, entry)
@@ -373,14 +354,7 @@ func listCLIModels(ctx context.Context, tool, customPath string) []CLIModelOptio
 	cmd.Stderr = io.Discard
 	out := cliOutput{limit: cliModelListLimit}
 	cmd.Stdout = &out
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error {
-		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		if err == syscall.ESRCH {
-			return os.ErrProcessDone
-		}
-		return err
-	}
+	configureCLIProcess(cmd)
 	cmd.WaitDelay = 2 * time.Second
 	if cmd.Run() != nil || out.tooLarge {
 		return []CLIModelOption{}

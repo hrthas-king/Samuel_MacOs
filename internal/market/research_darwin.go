@@ -1,9 +1,6 @@
 package market
 
-import (
-	"net/http"
-	"time"
-)
+import "net/http"
 
 // NewResearchClient gives on-demand research its own transport with the same
 // proxy, connection and HTTPS redirect policy as the macOS quote client.
@@ -17,17 +14,4 @@ func NewResearchClient() (*http.Client, error) {
 		return nil, err
 	}
 	return &session.plain, nil
-}
-
-// ResearchCalendar parses the public weekly JSON calendar used by quote cards.
-func ResearchCalendar(body []byte, from, until time.Time) ([]MacroEvent, bool) {
-	return parseWeeklyCalendar(body, from, until)
-}
-
-func EconomicCalendarURL(from, until time.Time) string {
-	return "https://economic-calendar.tradingview.com" + macroCalendarPath(from, until)
-}
-
-func ParseEconomicCalendar(body []byte, from, until time.Time) ([]MacroEvent, bool) {
-	return parseMacroCalendar(body, from, until)
 }

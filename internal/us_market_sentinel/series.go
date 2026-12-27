@@ -1,4 +1,4 @@
-//go:build darwin
+//go:build darwin || windows
 
 // Package sentinel evaluates US market snapshots strictly from dated observations.
 package sentinel

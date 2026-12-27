@@ -256,9 +256,19 @@ final class PortfolioAIStore: ObservableObject {
                     return
                 }
                 self.activeModel = label
-                if prefs.backend != "api", let trace = try? SentinelCLITrace(label: label) {
-                    self.cliTrace = trace
-                    args.append(contentsOf: ["--progress-file", trace.output.path])
+                if prefs.backend != "api" {
+                    do {
+                        let trace = try SentinelCLITrace(label: label)
+                        self.cliTrace = trace
+                        args.append(contentsOf: ["--progress-file", trace.output.path])
+                        if UserDefaults.standard.bool(forKey: PortfolioPrivacy.preference) {
+                            args.append("--progress-stages-only")
+                        }
+                        // Open the viewer for this run. SamuelData owns the only model invocation.
+                        self.openCLI()
+                    } catch {
+                        self.failure = .terminalUnavailable
+                    }
                 }
                 let data = try await self.runHelper(args)
                 self.result = try PortfolioAIResult.decode(data)
@@ -287,6 +297,7 @@ final class PortfolioAIStore: ObservableObject {
 
     func openCLI() {
         guard let command = cliTrace?.command else { return }
+        if case .terminalUnavailable = failure { failure = nil }
         let workspace = NSWorkspace.shared
         guard let terminal = workspace.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else {
             failure = .terminalUnavailable
@@ -295,7 +306,7 @@ final class PortfolioAIStore: ObservableObject {
         workspace.open([command], withApplicationAt: terminal, configuration: .init()) { [weak self] _, err in
             guard err != nil else { return }
             Task { @MainActor [weak self] in
-                if self?.cliTrace?.command == command {
+                if self?.cliTrace?.command == command, self?.failure == nil {
                     self?.failure = .terminalUnavailable
                 }
             }

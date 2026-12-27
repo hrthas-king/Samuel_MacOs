@@ -277,6 +277,43 @@ with TemporaryDirectory() as tmp:
     for series in ("daily", "weekly", "monthly", "today"):
         remove_new_point_fields(legacy_performance.get(series, []))
     check_native_portfolio(legacy_snapshot)
+
+    # Exercise the portfolio progress stream without invoking a signed-in CLI.
+    mock_cli = Path(tmp) / "mock-claude"
+    mock_report = {
+        "as_of": "fixture", "overall_health_rating": "test", "confidence": "low",
+        "executive_summary": "fixture report", "today_analysis": "test",
+        "portfolio_diagnosis": {"allocation_summary": "test", "pnl_and_cost_analysis": "test",
+                                "concentration_and_risks": []},
+        "macro_environment": {"market_trend_summary": "test", "fear_and_sentiment_summary": "test",
+                              "rates_inflation_summary": "test", "macro_catalysts": []},
+        "holding_analyses": [], "missing_data_warnings": [],
+        "future_outlook": {"short_term": "test", "medium_term": "test", "action_plan": ["test"]},
+    }
+    mock_events = [
+        {"type": "system", "subtype": "init"},
+        {"type": "assistant", "message": {"content": [{"type": "thinking", "thinking": "private fixture"}]}},
+        {"type": "result", "subtype": "success", "result": json.dumps(mock_report)},
+    ]
+    mock_cli.write_text("#!/bin/sh\ncat >/dev/null\ncat <<'EVENTS'\n" +
+                        "\n".join(map(json.dumps, mock_events)) + "\nEVENTS\n")
+    mock_cli.chmod(0o700)
+    for hidden in (False, True):
+        progress = Path(tmp) / f"portfolio-{hidden}.log"
+        args = [helper, "sentinel", "portfolio-ai", "run", "--progress-file", progress]
+        if hidden:
+            args.append("--progress-stages-only")
+        data = subprocess.check_output(args, timeout=30, env={
+            **offline, "SAMUEL_CONFIG": str(perf_cfg), "SAMUEL_LLM_BACKEND": "claude",
+            "SAMUEL_CLAUDE_PATH": str(mock_cli), "SAMUEL_CLAUDE_MODEL": "fixture",
+        })
+        report = json.loads(data)
+        assert report["analysis_mode"] == "llm" and report["model_label"] == "Claude CLI · fixture"
+        log = progress.read_text()
+        assert "Claude session started" in log and "Portfolio AI analysis saved" in log
+        assert ("private fixture" in log) == (not hidden) and "fixture report" not in log
+        subprocess.run([app, "--check-portfolio-ai"], input=data, check=True)
+
     import zipfile
     import xml.etree.ElementTree as ET
     with zipfile.ZipFile(port_xlsx) as zf:

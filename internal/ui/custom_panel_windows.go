@@ -97,7 +97,7 @@ func (u *UI) openCustomPanel(show bool) {
 	if maxScale > 0 && scale > maxScale {
 		scale = maxScale
 	}
-	v := newFluentVisuals(scale, systemFluentColors())
+	v := newFluentVisuals(scale, themeFluentColors(u.cfg.Theme))
 	w, h := v.px(520), v.px(374)
 	x, y := pos.X+v.px(8), pos.Y+v.px(8)
 	anchor := rect{pos.X, pos.Y, pos.X + 1, pos.Y + 1}
@@ -226,7 +226,7 @@ func customPanelProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 				return 1
 			}
 		case 0x1a, 0x31a:
-			p.visual.refresh(systemFluentColors())
+			p.visual.refresh(themeFluentColors(p.u.cfg.Theme))
 			applyFluentFrame(hwnd, p.visual.palette)
 			invalidateRect.Call(hwnd, 0, 1)
 			for _, child := range p.controls {

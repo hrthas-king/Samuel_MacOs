@@ -177,6 +177,88 @@ func TestHistoryStoreGoldenLifecycleRestartAndBackgroundCollection(t *testing.T)
 	}
 }
 
+func TestLiveCurveKeepsFirstSampleAndUpdatesWithinMinute(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "portfolio.json")
+	start := cst(2026, time.December, 2, 9, 30, 0)
+	ledger := EmptyLedger()
+	ledger.Opening.ImportedAt = FormatSortableTime(start.AddDate(0, 0, -1))
+	ledger.Opening.Positions = []OpeningPosition{{
+		ID: "etf", Account: "Test", Market: MarketSZSE, Symbol: "159632.SZ",
+		SymbolKey: "159632.SZ", Currency: "CNY", Shares: "100", CostOrig: "10000", ValuationMode: ModeLive,
+	}}
+	if err := SaveLedgerTo(path, ledger); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(path)
+	now := start
+	svc.SetClockForTest(func() time.Time { return now })
+	tick := func(seconds int, price float64) []PerformancePoint {
+		t.Helper()
+		now = start.Add(time.Duration(seconds) * time.Second)
+		snap := svc.Snapshot(map[string]QuoteInput{
+			"159632.SZ": {Price: price, PreviousClose: 100, Currency: "CNY", TradeTime: now.Unix(), Status: QuoteFresh},
+		}, FXInput{}, "")
+		points := snap.Performance.Today
+		if len(points) == 0 || (seconds > 0 && len(points) < 2) {
+			t.Fatalf("at +%ds: live curve collapsed to %d point(s)", seconds, len(points))
+		}
+		assertNear(t, "first valuation", points[0].ClosingAssetsCNY, 10000, 0)
+		last := points[len(points)-1]
+		if !last.InProgress || last.Key != now.Format("2006-01-02 15:04:05") {
+			t.Fatalf("latest timestamp: %s", last.Key)
+		}
+		assertNear(t, "live assets", last.ClosingAssetsCNY, *snap.Summary.TotalAssetsCNY, 0)
+		assertNear(t, "live P&L", last.PeriodPnLCNY, (price-100)*100, 0.001)
+		assertNear(t, "live return", last.PeriodReturnPct, price-100, 0.001)
+		assertNear(t, "daily endpoint", snap.Performance.Daily[0].ClosingAssetsCNY, price*100, 0.001)
+		return points
+	}
+	tick(0, 100)
+	tick(1, 100)
+	tick(2, 101)
+	before := tick(4, 99)
+	if after := tick(4, 102); len(after) != len(before) {
+		t.Fatal("a same-second correction created an extra point")
+	}
+	now = start.Add(10 * time.Second)
+	offline := svc.Snapshot(nil, FXInput{}, "offline").Performance.Today
+	if len(offline) < 2 || offline[len(offline)-1].Key != before[len(before)-1].Key {
+		t.Fatal("missing quotes changed the last known valuation time")
+	}
+	assertNear(t, "last complete valuation during outage", offline[len(offline)-1].ClosingAssetsCNY, 10200, 0)
+	tick(16, 103)
+	tick(18, 102)
+	svc = NewService(path)
+	svc.SetClockForTest(func() time.Time { return now })
+	tick(3600, 104)
+}
+
+func TestLiveCurveStillRecordsAfterBusyMorning(t *testing.T) {
+	now := cst(2026, time.December, 2, 0, 0, 0)
+	date := ToBeijingDate(now)
+	svc := &Service{history: emptyHistoryFile()}
+	for i := 0; i < 1508; i++ {
+		day := HistoricalDay{ValuedAt: FormatSortableTime(now), TotalAssetsCNY: []string{"101", "102"}[i%2]}
+		svc.recordIntradaySampleLocked(date, now, HistoricalDay{}, false, day)
+		now = now.Add(15 * time.Second)
+	}
+	samples := svc.history.Intraday
+	if len(samples) > 1500 {
+		t.Fatalf("intraday history grew to %d records", len(samples))
+	}
+	prev, _ := ParseTimeFlexible(samples[0].At)
+	for _, sample := range samples[1:] {
+		at, _ := ParseTimeFlexible(sample.At)
+		if at.Sub(prev) > time.Minute || !at.After(prev) {
+			t.Fatalf("lost minutes in the intraday curve: %v to %v", prev, at)
+		}
+		prev = at
+	}
+	if now.Sub(prev) > time.Minute {
+		t.Fatal("latest minute missing")
+	}
+}
+
 func TestHistoryStoreBackdatedEditDeleteRecomputePreservesHistoricalQuotes(t *testing.T) {
 	dir := t.TempDir()
 	ledgerPath := filepath.Join(dir, "portfolio.json")

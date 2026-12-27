@@ -11,6 +11,7 @@ enum PortfolioPerformanceChartTests {
         try sparseGeometry()
         try continuousGeometry()
         try intradayGeometryAndNavigation()
+        try liveUpdatesAndRecovery()
         axes()
         print("Portfolio return readings, navigation and chart geometry passed")
     }
@@ -92,6 +93,7 @@ enum PortfolioPerformanceChartTests {
         let close = PerformanceSeries.todaySummary(captured)
         precondition(close.pnl == 590 && close.rate == 2.95,
                      "a saved valuation for today must be used when intraday samples are missing")
+        precondition(makeLayout(captured, selection: daySelection).slots.first?.key == close.point?.key)
 
         let date = captured.asOfDate
         frame["today"] = [
@@ -130,25 +132,22 @@ enum PortfolioPerformanceChartTests {
 
     private static func sparseGeometry() throws {
         for count in 0...4 {
-            let perf = try decode(payload(days: count + 2) { i, _ in
-                if i == count { return ["isCarryForward": true, "quality": "closed"] }
-                if i > count { return pending }
+            let perf = try decode(payload(days: count + 1) { i, _ in
+                if i == count { return pending }
                 return ["cumReturnPct": 0.5]
             })
             let layout = makeLayout(perf)
             precondition(layout.data.observations.count == count)
-            precondition(layout.data.dense == (count == 4))
-            if count < 4 {
-                precondition(layout.slots.count == count && layout.edges.isEmpty)
-            }
+            precondition(layout.edges.count == max(0, count - 1), "join even two or three valuations")
+            precondition(layout.edges.last?.to.key == layout.data.observations.last?.key || count < 2)
             if count == 1 {
                 precondition(layout.slots[0].x == plot.midX)
                 precondition(layout.hit(CGPoint(x: plot.midX + 18, y: plot.midY)) == perf.daily[0].key)
                 precondition(layout.hit(CGPoint(x: plot.midX + 19, y: plot.midY)) == nil)
             }
             if count == 2 || count == 3 {
-                precondition(layout.slots[1].x - layout.slots[0].x == 96)
-                precondition(layout.hit(CGPoint(x: layout.slots[0].x + 48, y: plot.midY)) == nil)
+                let mid = (layout.slots[0].x + layout.slots[1].x) / 2
+                precondition(layout.hit(CGPoint(x: mid, y: plot.midY)) == layout.slots[0].key)
             }
             if let slot = layout.slots.first {
                 precondition(layout.hit(CGPoint(x: slot.x, y: plot.maxY + 1)) == nil)
@@ -159,7 +158,7 @@ enum PortfolioPerformanceChartTests {
 
     private static func continuousGeometry() throws {
         let perf = try decode(payload(days: 101) { index, _ in
-            if index == 1 || index == 101 { return pending }
+            if index == 1 { return pending }
             if index == 3 { return ["isCarryForward": true, "quality": "closed", "cumReturnPct": 3.0] }
             return [
                 "cumReturnPct": index.isMultiple(of: 2) ? -1.0 : 3.0,
@@ -169,14 +168,17 @@ enum PortfolioPerformanceChartTests {
         })
         let layout = makeLayout(perf)
         precondition(layout.slots.count == 101 && layout.data.observations.count == 99)
+        precondition(layout.data.hasBridgedGaps)
         precondition(!layout.edges.contains { $0.from.key == perf.daily[1].key || $0.to.key == perf.daily[1].key })
-        precondition(layout.edges.filter(\.dashed).map { $0.to.key } == [perf.daily.last!.key])
+        precondition(layout.edges.count == 99)
+        precondition(layout.edges[0].from.key == perf.daily[0].key && layout.edges[0].to.key == perf.daily[2].key)
+        precondition(layout.data.isProvisional(layout.slots.last!.sample))
         let slot = layout.slots[1]
         precondition(layout.hit(CGPoint(x: slot.x, y: plot.midY)) == slot.key)
         let first = layout.slots[2]
         let next = layout.slots[3]
         precondition(layout.hit(CGPoint(x: (first.x + next.x) / 2, y: plot.midY)) == first.key)
-        let split = layout.edges[0].pieces(includeZero: true)
+        let split = layout.edges[1].pieces(includeZero: true)
         precondition(split.count == 2 && split[0].end.y == 0 && split[1].start == split[0].end)
         precondition(abs(split[0].end.x - (first.x + (next.x - first.x) / 4)) < 0.00001)
         let assets = makeLayout(perf, selection: PerformanceSelection(interval: .all, metric: .totalAssetsCny, scope: .cumulative))
@@ -187,7 +189,8 @@ enum PortfolioPerformanceChartTests {
             index == 5 ? pending : ["cumReturnPct": 2.0, "quality": "estimate"]
         })
         let gapAtEnd = makeLayout(missing)
-        precondition(gapAtEnd.edges.allSatisfy { !$0.dashed })
+        precondition(!gapAtEnd.data.hasBridgedGaps)
+        precondition(gapAtEnd.edges.last?.to.key == missing.daily[4].key)
         precondition(gapAtEnd.data.series.reading(gapAtEnd.data.series.lastPoint).pnl == nil)
     }
 
@@ -212,9 +215,12 @@ enum PortfolioPerformanceChartTests {
         precondition(navigation.selection.scope == .period && navigation.cursor == nil)
         let layout = makeLayout(perf, selection: navigation.selection)
         let slots = layout.slots
-        precondition(slots.count == 4 && layout.edges.count == 2 && layout.edges.last?.dashed == true)
+        precondition(slots.count == 4 && layout.edges.count == 3)
+        precondition(layout.data.hasBridgedGaps)
+        precondition(layout.edges[1].from.key == slots[1].key && layout.edges[1].to.key == slots[2].key)
+        precondition(layout.data.isProvisional(slots[3].sample))
         let gap = CGPoint(x: (slots[1].x + slots[2].x) / 2, y: plot.midY)
-        precondition(layout.hit(gap) == nil)
+        precondition(layout.hit(gap) == slots[1].key)
         precondition(layout.hit(CGPoint(x: slots[1].x + 12, y: plot.midY)) == slots[1].key)
         let series = layout.data.series
         precondition(series.reading(series.lastPoint).pnl == 400 && series.reading(series.lastPoint).netFlow == nil)
@@ -237,8 +243,45 @@ enum PortfolioPerformanceChartTests {
         }
         let compactTime = makeLayout(try decode(daily),
                 selection: PerformanceSelection(interval: .today, metric: .pnlCny, scope: .period))
-        precondition(compactTime.slots.last!.x - compactTime.slots.first!.x < plot.width / 10)
-        precondition(compactTime.hit(CGPoint(x: plot.midX, y: plot.midY)) == nil)
+        precondition(compactTime.slots.last!.x - compactTime.slots.first!.x > plot.width * 0.9)
+        precondition(compactTime.hit(CGPoint(x: plot.midX, y: plot.midY)) == compactTime.slots[2].key)
+    }
+
+    private static func liveUpdatesAndRecovery() throws {
+        var frame = payload(days: 2) { _, _ in [:] }
+        let day = frame["asOfDate"] as! String
+        func valuation(_ time: String, _ gain: Double) -> [String: Any] {
+            point(day: day, replacing: [
+                "key": day + " " + time, "valuedAt": day + " " + time + " +08:00",
+                "periodPnlCny": gain, "periodReturnPct": gain / 1000, "closingAssetsCny": 100_000 + gain,
+                "quality": "estimate", "inProgress": true
+            ])
+        }
+        let first = valuation("09:00:00", -10)
+        for gain in [20.0, 25.0] {
+            frame["today"] = [first, valuation("09:00:02", gain)]
+            let perf = try decode(frame)
+            for metric in PerformanceMetric.allCases {
+                let layout = makeLayout(perf, selection: PerformanceSelection(interval: .today, metric: metric))
+                precondition(layout.edges.count == 1)
+                precondition(!layout.data.hasBridgedGaps && layout.edges[0].to.sample.point.timeLabel == "09:00:02")
+                precondition(layout.edges[0].end == PerformanceSeries.todaySummary(perf).value(metric))
+                precondition(layout.edges[0].to.x - layout.edges[0].from.x > plot.width * 0.9)
+            }
+        }
+        let unavailable = valuation("09:00:03", 0).merging(pending) { _, new in new }
+        let future = valuation("22:00:00", 999).merging(["future": true]) { _, new in new }
+        frame["today"] = [first, unavailable, valuation("09:00:05", 30), future]
+        let perf = try decode(frame)
+        for metric in PerformanceMetric.allCases {
+            let layout = makeLayout(perf, selection: PerformanceSelection(interval: .today, metric: metric))
+            precondition(layout.edges.count == 1 && layout.slots.count == 3)
+            precondition(layout.slots[1].sample.value == nil, "never manufacture a missing valuation")
+            precondition(layout.data.hasBridgedGaps && layout.edges[0].to.key.hasSuffix("09:00:05"))
+            let parts = layout.edges[0].pieces(includeZero: metric != .totalAssetsCny)
+            precondition(parts.count == (metric == .totalAssetsCny ? 1 : 2))
+            if parts.count == 2 { precondition(parts[0].end == parts[1].start) }
+        }
     }
 
     private static func axes() {

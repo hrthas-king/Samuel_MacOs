@@ -196,7 +196,7 @@ extension PerformancePoint {
     var isPeriodEstimated: Bool { valuationQuality == nil ? isValuationEstimated : periodEstimated == true }
     var isCumulativeEstimated: Bool { valuationQuality == nil ? isValuationEstimated : cumEstimated == true }
     var sampleTime: Date? { PerfHelper.timestamp(valuedAt) ?? PerfHelper.timestamp(key + " +08:00") }
-    var timeLabel: String? { sampleTime.map(PerfHelper.timeString) }
+    var timeLabel: String? { sampleTime.map(PerfHelper.clockString) }
 }
 
 struct PerformanceReading {
@@ -249,9 +249,14 @@ struct PerformanceSeries {
         let today = (snapshot?.today ?? []).lazy.filter {
             $0.endDate == asOf && !$0.isFuture && $0.sampleTime != nil
         }
-        hasTodaySamples = today.contains { !$0.isPending && $0.closingAssetsCny?.isFinite == true }
+        let saved = snapshot?.daily.last {
+            $0.endDate == asOf && !$0.isFuture && !$0.isPending && $0.isCarryForward != true &&
+                $0.closingAssetsCny?.isFinite == true && $0.sampleTime != nil
+        }
+        hasTodaySamples = saved != nil || today.contains { !$0.isPending && $0.closingAssetsCny?.isFinite == true }
         if interval == .today {
-            points = today.sorted { $0.key < $1.key }
+            // A saved same-day mark may be the only valuation available on startup.
+            points = today.isEmpty ? [saved].compactMap { $0 } : today.sorted { $0.key < $1.key }
             effectiveStartAt = points.last?.periodStartAt
         } else {
             effectiveStartAt = interval == .all
@@ -361,13 +366,15 @@ extension PerfHelper {
     }
 
     private static let dayFormatter = dateFormatter("yyyy-MM-dd")
-    private static let timestampFormatter = dateFormatter("yyyy-MM-dd HH:mm:ss XXXXX")
+    private static let timestampStyle = Date.ISO8601FormatStyle(dateTimeSeparator: .space, timeZoneSeparator: .colon)
     private static let timeFormatter = dateFormatter("HH:mm")
+    private static let clockFormatter = dateFormatter("HH:mm:ss")
 
     static func day(_ value: String) -> Date? { dayFormatter.date(from: String(value.prefix(10))) }
     static func dayString(_ value: Date) -> String { dayFormatter.string(from: value) }
-    static func timestamp(_ value: String?) -> Date? { value.flatMap { timestampFormatter.date(from: $0) } }
+    static func timestamp(_ value: String?) -> Date? { value.flatMap { try? timestampStyle.parse($0) } }
     static func timeString(_ value: Date) -> String { timeFormatter.string(from: value) }
+    static func clockString(_ value: Date) -> String { clockFormatter.string(from: value) }
     static func shortDay(_ value: String) -> String {
         String(value.prefix(10).suffix(5)).replacingOccurrences(of: "-", with: "/")
     }
@@ -501,27 +508,34 @@ struct PerformanceChartData {
     let series: PerformanceSeries
     let samples: [Sample]
     let observations: [Sample]
+    let available: [Sample]
+    let hasBridgedGaps: Bool
     let axis: PerformanceAxis?
 
-    var dense: Bool { observations.count >= 4 }
     var intraday: Bool { series.selection.interval == .today }
     var metric: PerformanceMetric { series.selection.metric }
-    var available: [Sample] { dense ? samples : observations }
 
     init(series: PerformanceSeries, height: CGFloat) {
         self.series = series
         let intraday = series.selection.interval == .today
         let metric = series.selection.metric
         var sampleTimes = Set<Date>()
-        samples = series.points.compactMap { point in
+        let samples: [Sample] = series.points.compactMap { point in
             guard let time = intraday ? point.sampleTime : PerfHelper.day(point.endDate),
                   sampleTimes.insert(time).inserted else { return nil }
             let reading = series.reading(point)
             return Sample(point: point, time: time, value: reading.value(metric), estimated: reading.estimated(metric))
         }.sorted { $0.time < $1.time }
-        observations = samples.filter { $0.value != nil && (intraday || $0.point.isCarryForward != true) }
-        let plotted = observations.count >= 4 ? samples : observations
-        axis = PerformanceAxis(values: plotted.compactMap(\.value), metric: metric, height: height)
+        self.samples = samples
+        let indices = samples.indices.filter { samples[$0].value != nil }
+        let valued = indices.map { samples[$0] }
+        observations = intraday ? valued : valued.filter { $0.point.isCarryForward != true }
+        available = observations.isEmpty || valued.count < 2 ? observations : samples
+        // Long sampling intervals only affect the disclosure, never the path.
+        hasBridgedGaps = zip(indices, indices.dropFirst()).contains { a, b in
+            b > a + 1 || samples[b].time.timeIntervalSince(samples[a].time) > (intraday ? 900 : 86_400)
+        }
+        axis = PerformanceAxis(values: available.compactMap(\.value), metric: metric, height: height)
     }
 
     func isProvisional(_ sample: Sample) -> Bool {
@@ -551,7 +565,6 @@ struct PerformanceChartLayout {
         let to: Slot
         let start: Double
         let end: Double
-        let dashed: Bool
 
         // A signed edge contributes two pieces only when its interior crosses zero.
         func pieces(includeZero: Bool) -> [(start: CGPoint, end: CGPoint, sign: Double)] {
@@ -569,7 +582,6 @@ struct PerformanceChartLayout {
     let data: PerformanceChartData
     let plot: CGRect
     let slots: [Slot]
-    let spacing: CGFloat
 
     init(data: PerformanceChartData, plot: CGRect) {
         self.data = data
@@ -577,32 +589,18 @@ struct PerformanceChartLayout {
         let available = data.available
         guard let first = available.first, let last = available.last else {
             self.slots = []
-            self.spacing = 0
             return
         }
-        if !data.dense {
-            let step = min(96, plot.width / CGFloat(available.count + 1))
-            self.spacing = step
-            self.slots = available.enumerated().map { index, sample in
-                let offset = CGFloat(index) - CGFloat(available.count - 1) / 2
-                return Slot(sample: sample, x: plot.midX + offset * step)
-            }
+        if available.count == 1 {
+            slots = [Slot(sample: first, x: plot.midX)]
             return
         }
 
-        spacing = 0
         let series = data.series
         var lower = first.time
         var upper = last.time
-        if data.intraday {
-            if upper.timeIntervalSince(lower) < 3_600,
-               let startOfDay = series.snapshot.flatMap({ PerfHelper.day($0.asOfDate) }),
-               let endOfDay = PerfHelper.beijingCalendar.date(byAdding: .day, value: 1, to: startOfDay) {
-                let middle = lower.addingTimeInterval(upper.timeIntervalSince(lower) / 2)
-                lower = max(startOfDay, min(middle.addingTimeInterval(-1_800), endOfDay.addingTimeInterval(-3_600)))
-                upper = lower.addingTimeInterval(3_600)
-            }
-        } else {
+        // Fit the observed time span, even if the first two quotes are seconds apart.
+        if !data.intraday {
             if let start = PerfHelper.day(series.effectiveStartAt ?? series.requestedStart) {
                 lower = min(lower, start)
             }
@@ -633,27 +631,18 @@ struct PerformanceChartLayout {
         let nearest = slots[location.x <= (slots[left].x + slots[right].x) / 2 ? left : right]
         let distance = abs(nearest.x - location.x)
 
-        if !data.dense {
-            let radius = slots.count == 1 ? 18 : min(18, spacing / 2)
-            return distance <= radius ? nearest.key : nil
-        }
-        if data.intraday {
-            if left != right, slots[right].sample.time.timeIntervalSince(slots[left].sample.time) > 900, distance > 18 {
-                return nil
-            }
-            if (location.x < slots[0].x || location.x > slots[slots.count - 1].x) && distance > 18 {
-                return nil
-            }
-        }
+        if slots.count == 1 && distance > 18 { return nil }
         return nearest.key
     }
 
     var edges: [Edge] {
-        guard data.dense else { return [] }
-        return zip(slots, slots.dropFirst()).compactMap { from, to in
-            guard let a = from.sample.value, let b = to.sample.value,
-                  !data.intraday || to.sample.time.timeIntervalSince(from.sample.time) <= 900 else { return nil }
-            return Edge(from: from, to: to, start: a, end: b, dashed: data.isProvisional(to.sample))
+        // Missing slots remain inspectable. Only the drawing connects across them.
+        var previous: Slot?
+        return slots.compactMap { to in
+            guard let b = to.sample.value else { return nil }
+            defer { previous = to }
+            guard let from = previous, let a = from.sample.value else { return nil }
+            return Edge(from: from, to: to, start: a, end: b)
         }
     }
 }

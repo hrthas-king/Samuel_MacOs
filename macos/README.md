@@ -4,13 +4,13 @@ Samuel Finance 在 Mac 菜单栏显示网络状态和两只标的的涨跌幅。
 
 ## 下载与升级
 
-**1.1.0** 适用于 **macOS 13 或更新版本**。Apple Silicon 和 Intel Mac 共用一个安装包。
+**1.1.2** 适用于 **macOS 13 或更新版本**。Apple Silicon 和 Intel Mac 共用一个安装包。
 
-1. 在 [v1.1.0 下载页](https://github.com/hrthas-king/Samuel_MacOs/releases/tag/macos-v1.1.0)下载 `Samuel-Finance-1.1.0-macos-universal.zip`。
+1. 在 [v1.1.2 下载页](https://github.com/hrthas-king/Samuel_MacOs/releases/tag/v1.1.2)下载 `Samuel-Finance-1.1.2-macos-universal.zip`。
 2. 在菜单栏行情条的齿轮菜单中退出正在运行的 Samuel 或 Samuel Finance。
 3. 解压 ZIP，将 `Samuel Finance.app` 拖到 Finder 的「应用程序」并打开。升级后可以继续使用现有的账本、设置和收益历史。
 
-发布包采用临时签名（ad hoc），Apple 公证状态可在发布页核对。压缩包校验值见同页的 `SHA256SUMS-macos.txt`。下载两个文件后，可在终端进入所在目录运行 `shasum -a 256 -c SHA256SUMS-macos.txt`。
+发布包采用临时签名（ad hoc），Apple 公证状态可在发布页核对。压缩包校验值见同页的 `SHA256SUMS.txt`。下载两个文件后，可在终端进入所在目录运行 `shasum -a 256 -c SHA256SUMS.txt`。
 
 ## 查看行情、持仓、记账与 AI 总结
 
@@ -20,6 +20,10 @@ Samuel Finance 在 Mac 菜单栏显示网络状态和两只标的的涨跌幅。
 - 「持仓」打开独立可缩放窗口，可查看多账户持仓、收益曲线、场外基金基准估值与 AI 总结。收益曲线支持今日分时与历史区间，并提供收益率、收益额、总资产三种指标。持仓表底部可查看按北京时间计算的今日账户收益。
 - 「记账」打开独立人民币生活账本窗口（与持仓窗口可同时使用，断网亦可用）：支持手填期初余额（含补录前移基准日）、一级/二级分类（内置常用餐饮/交通/住房/工资等子类并可自定义扩展与归档）、按月总预算与 80%/100%/超支/零预算精确预警、每日筛选小计、自然日/自然月收支与期末现金图表及一/二级支出与收入明细汇总（容纳负结余），以及锁定快照后导出「流水 / 月度预算 / 收支与现金汇总」Excel（`.xlsx`）。
 - 「宏观」提供风险温度、VIX 和 CNN 恐惧与贪婪指数，以及历史信号回填、进度查看与模型列表刷新。配置方式见 [美股宏观功能说明](../README.md#美股宏观情绪与择时)。
+
+从 1.1.1 起，打开「持仓」后，曲线末点随估值刷新。「分时(今日)」显示当天走势，右上角的时间精确到秒。长时间没有采样或中间有待补日期时，实线连接前后有效估值。橙色圆点表示待补，缺失时段的连线不参与收益计算。
+
+从 1.1.2 起，在「持仓 → AI 总结」中开始分析或重新分析时，终端会自动显示当前所选的 Antigravity、OpenCode、Codex 或 Claude CLI 的运行进度。关闭终端后，可点击「打开 CLI」重新查看本次进度。要停止分析，请在应用内点击「取消」。分析开始时若已隐藏金额，终端仅显示执行阶段。API 模式和查看上次报告时不会自动打开终端。
 
 在收益率图选择「账户累计」，可与「总亏损」卡片的账户收益率直接对照。「建档以来」和「区间收益」采用时间加权收益率，缺少出入金时点估值时采用 Modified Dietz 并标示估算。当前版本可在菜单栏的齿轮设置、菜单栏悬停提示和持仓窗口标题查看。
 
@@ -44,9 +48,9 @@ Samuel Finance 在 Mac 菜单栏显示网络状态和两只标的的涨跌幅。
 
 ```sh
 go test ./...
-bash scripts/build-macos.sh 1.1.0
+bash scripts/build-macos.sh
 ```
 
-通用安装包输出到 `dist/Samuel-Finance-1.1.0-macos-universal.zip`。应用设置（`config.json`）、持仓账本（`portfolio.json`）、持仓收益历史（`portfolio_history.json`）、记账账本（`bookkeeping.json`）与宏观/AI 总结快照保存在 `~/Library/Application Support/Samuel/`。
+通用安装包输出到 `dist/Samuel-Finance-1.1.2-macos-universal.zip`。应用设置（`config.json`）、持仓账本（`portfolio.json`）、持仓收益历史（`portfolio_history.json`）、记账账本（`bookkeeping.json`）与宏观/AI 总结快照保存在 `~/Library/Application Support/Samuel/`。
 
-[更新记录](../docs/CHANGELOG.md#samuel-finance-110) · [发布说明](../docs/releases/macos-v1.1.0.md) · [项目首页](../README.md)
+[更新记录](../docs/CHANGELOG.md#samuel-finance-112) · [发布说明](../docs/releases/v1.1.2.md) · [项目首页](../README.md)

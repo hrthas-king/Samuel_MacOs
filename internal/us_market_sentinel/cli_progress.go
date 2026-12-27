@@ -1,4 +1,4 @@
-//go:build darwin
+//go:build darwin || windows
 
 package sentinel
 
@@ -15,8 +15,9 @@ import (
 const cliProgressLimit = 128 << 10
 
 type cliProgress struct {
-	output  io.Writer
-	written int
+	output     io.Writer
+	written    int
+	stagesOnly bool
 }
 
 func (p *cliProgress) line(text string) {
@@ -44,7 +45,7 @@ func (p *cliProgress) line(text string) {
 }
 
 func (p *cliProgress) reasoning(text string) {
-	if p != nil && strings.TrimSpace(text) != "" {
+	if p != nil && !p.stagesOnly && strings.TrimSpace(text) != "" {
 		p.line("思考摘要 / Reasoning · " + text)
 	}
 }

@@ -625,22 +625,37 @@ func (s *Service) recordIntradaySampleLocked(todayStr string, now time.Time, exi
 		return true
 	}
 	last := &s.history.Intraday[n-1]
-	newMinute := len(rec.At) >= 16 && len(last.At) >= 16 && rec.At[:16] != last.At[:16]
-	valChanged := rec.TotalAssetsCNY != last.TotalAssetsCNY
-	lastT, _ := ParseTimeFlexible(last.At)
-	if newMinute || (valChanged && !lastT.IsZero() && now.Sub(lastT) >= 15*time.Second) {
-		if n < 1500 {
-			s.history.Intraday = append(s.history.Intraday, rec)
-			return true
+	if rec.At == last.At {
+		if rec == *last {
+			return false
 		}
 		*last = rec
 		return true
 	}
-	if valChanged || rec.Quality != last.Quality {
-		*last = rec
-		return true
+	// buildPerformanceLocked overlays the current daily mark on every frame.
+	// Keep the previous sample fixed between saves, including on the first tick.
+	lastT, _ := ParseTimeFlexible(last.At)
+	if now.Truncate(time.Minute).Equal(lastT.Truncate(time.Minute)) &&
+		(now.Sub(lastT) < 15*time.Second || rec.TotalAssetsCNY == last.TotalAssetsCNY) {
+		return false
 	}
-	return false
+	const maxSamples = 1500
+	if n >= maxSamples {
+		// Keep the first observation of each minute so a busy morning cannot
+		// exhaust the entire day's budget and leave only a moving endpoint.
+		kept := s.history.Intraday[:0]
+		var minute time.Time
+		for _, sample := range s.history.Intraday {
+			at, err := ParseTimeFlexible(sample.At)
+			if err == nil && !at.Truncate(time.Minute).Equal(minute) {
+				kept = append(kept, sample)
+				minute = at.Truncate(time.Minute)
+			}
+		}
+		s.history.Intraday = kept
+	}
+	s.history.Intraday = append(s.history.Intraday, rec)
+	return true
 }
 
 func (s *Service) syncHistoryAfterMutationLocked(preLedger Ledger, earliestAffectedDate string, tx *Transaction, deletedTxID string) {

@@ -281,13 +281,15 @@ struct PortfolioPerformanceView: View {
 
     private func footer(_ chart: PerformanceChartData) -> some View {
         let count = chart.observations.count
-        let validDate = chart.series.points.last { chart.series.reading($0).value(chart.metric) != nil }?.endDate
-        let endingPending = chart.series.lastPoint?.isPending == true
+        let visible = !amountsHidden || chart.metric == .returnPct
         return HStack(spacing: 10) {
-            if endingPending, let validDate, !amountsHidden || chart.metric == .returnPct {
-                Text(tr("最后有效值 \(PerfHelper.shortDay(validDate))", "Last available \(PerfHelper.shortDay(validDate))"))
+            if visible, let last = chart.available.last(where: { $0.value != nil }), last.key != chart.series.lastPoint?.key {
+                let date = displayDate(last.point, intraday: chart.intraday)
+                Text(tr("最后有效值 \(date)", "Last available \(date)"))
             }
-            if count > 0 && count < 4 && (!amountsHidden || chart.metric == .returnPct) {
+            if visible && chart.hasBridgedGaps {
+                Text(tr("缺失时段按相邻估值连线", "Line connects available valuations across gaps"))
+            } else if visible && count > 0 && count < 4 {
                 if chart.intraday {
                     Text(tr("\(count) 笔估值", "\(count) \(count == 1 ? "sample" : "samples")"))
                 } else {
@@ -644,7 +646,9 @@ private struct PerformanceCanvas: View {
     }
 
     private func tint(_ value: Double) -> Color {
-        PerfHelper.valueColor(value, metric: data.metric, upIsRed: upIsRed)
+        // The plot changes color at the actual zero crossing, before label rounding.
+        let direction: Double = value == 0 ? 0 : (value > 0 ? 1 : -1)
+        return PerfHelper.valueColor(direction, metric: data.metric, upIsRed: upIsRed)
     }
 
     private func drawGrid(_ ctx: GraphicsContext, layout: PerformanceChartLayout, labels: [String], unit: String) {
@@ -668,7 +672,6 @@ private struct PerformanceCanvas: View {
         let a: CGPoint
         let b: CGPoint
         let sign: Double
-        let dashed: Bool
     }
 
     private func drawEdges(_ ctx: GraphicsContext, layout: PerformanceChartLayout) {
@@ -678,7 +681,7 @@ private struct PerformanceCanvas: View {
             edge.pieces(includeZero: includesZero).map { piece in
                 StrokePiece(a: CGPoint(x: piece.start.x, y: axis.y(piece.start.y, in: plot)),
                             b: CGPoint(x: piece.end.x, y: axis.y(piece.end.y, in: plot)),
-                            sign: piece.sign, dashed: edge.dashed)
+                            sign: piece.sign)
             }
         }
         if includesZero {
@@ -687,11 +690,22 @@ private struct PerformanceCanvas: View {
         } else {
             drawArea(ctx, pieces: pieces, baseline: baseline, color: .accentColor)
         }
-        for edge in pieces {
-            ctx.stroke(chartSegment(edge.a, edge.b), with: .color(tint(edge.sign)),
-                       style: StrokeStyle(lineWidth: weight, lineCap: .round, lineJoin: .round,
-                                          dash: edge.dashed ? [4, 3] : []))
+        guard let first = pieces.first else { return }
+        let style = StrokeStyle(lineWidth: weight, lineCap: .round, lineJoin: .round)
+        var color = tint(first.sign)
+        var line = Path()
+        line.move(to: first.a)
+        for piece in pieces {
+            let next = tint(piece.sign)
+            if next != color {
+                ctx.stroke(line, with: .color(color), style: style)
+                line = Path()
+                line.move(to: piece.a)
+                color = next
+            }
+            line.addLine(to: piece.b)
         }
+        ctx.stroke(line, with: .color(color), style: style)
     }
 
     private func drawArea(_ ctx: GraphicsContext, pieces: [StrokePiece], baseline: CGFloat, color: Color) {
@@ -719,7 +733,7 @@ private struct PerformanceCanvas: View {
     private func drawMarkers(_ ctx: GraphicsContext, layout: PerformanceChartLayout) {
         let plot = layout.plot
         let lastValid = layout.slots.last { $0.sample.value != nil }?.key
-        for slot in layout.slots {
+        for (index, slot) in layout.slots.enumerated() {
             guard let value = slot.sample.value else {
                 if slot.sample.point.isPending {
                     let mark = CGPoint(x: slot.x, y: plot.maxY - 5)
@@ -727,11 +741,17 @@ private struct PerformanceCanvas: View {
                 }
                 continue
             }
+            // Closely spaced estimate markers would cover the line. Keep the
+            // endpoint visible and reveal individual readings with the cursor.
+            if slot.key != lastValid {
+                if index > 0 && slot.x - layout.slots[index - 1].x < 12 { continue }
+                if index + 1 < layout.slots.count && layout.slots[index + 1].x - slot.x < 12 { continue }
+            }
             let p = CGPoint(x: slot.x, y: axis.y(value, in: plot))
             let tint = tint(value)
             if data.isProvisional(slot.sample) {
                 ctx.fill(circle(p, radius: 7), with: .color(tint.opacity(0.16)))
-                hollow(ctx, path: circle(p, radius: 4), color: tint)
+                chartDot(ctx, p, radius: 4, tint)
             } else if slot.sample.estimated || slot.sample.point.isValuationEstimated {
                 let radius: CGFloat = 4
                 var diamond = Path()
@@ -740,17 +760,12 @@ private struct PerformanceCanvas: View {
                 diamond.addLine(to: CGPoint(x: p.x, y: p.y + radius))
                 diamond.addLine(to: CGPoint(x: p.x - radius, y: p.y))
                 diamond.closeSubpath()
-                hollow(ctx, path: diamond, color: tint)
+                ctx.stroke(diamond, with: .color(tint), lineWidth: weight)
             } else {
-                let radius: CGFloat = !data.dense || slot.key == lastValid ? 4 : 1.75
+                let radius: CGFloat = layout.slots.count < 4 || slot.key == lastValid ? 4 : 1.75
                 chartDot(ctx, p, radius: radius, tint)
             }
         }
-    }
-
-    private func hollow(_ ctx: GraphicsContext, path: Path, color: Color) {
-        ctx.fill(path, with: .color(Color(NSColor.windowBackgroundColor)))
-        ctx.stroke(path, with: .color(color), lineWidth: weight)
     }
 
     private func circle(_ point: CGPoint, radius: CGFloat) -> Path {
@@ -758,8 +773,9 @@ private struct PerformanceCanvas: View {
                               width: radius * 2, height: radius * 2))
     }
 
-    private func axisDate(_ slot: PerformanceChartLayout.Slot) -> String {
-        data.intraday ? PerfHelper.timeString(slot.sample.time) : PerfHelper.shortDay(slot.sample.point.endDate)
+    private func axisDate(_ slot: PerformanceChartLayout.Slot, seconds: Bool) -> String {
+        guard data.intraday else { return PerfHelper.shortDay(slot.sample.point.endDate) }
+        return seconds ? PerfHelper.clockString(slot.sample.time) : PerfHelper.timeString(slot.sample.time)
     }
 
     private func labelPosition(_ x: CGFloat, width: CGFloat, plot: CGRect) -> (x: CGFloat, anchor: UnitPoint) {
@@ -771,9 +787,10 @@ private struct PerformanceCanvas: View {
     private func drawDates(_ ctx: GraphicsContext, layout: PerformanceChartLayout) {
         let plot = layout.plot
         let slots = layout.slots
-        guard !slots.isEmpty else { return }
+        guard let first = slots.first, let last = slots.last else { return }
+        let seconds = last.sample.time.timeIntervalSince(first.sample.time) < 600
         let indices: [Int]
-        if data.dense {
+        if slots.count >= 4 {
             let count = min(slots.count, max(2, min(6, Int(plot.width / 90))))
             indices = (0..<count).map { $0 * (slots.count - 1) / (count - 1) }
         } else {
@@ -783,12 +800,12 @@ private struct PerformanceCanvas: View {
         var previousEnd = -CGFloat.infinity
         for index in indices {
             let slot = slots[index]
-            let date = axisDate(slot)
+            let date = axisDate(slot, seconds: seconds)
             let width = labelWidth(date)
             let placement = labelPosition(slot.x, width: width, plot: plot)
             let left = placement.x - placement.anchor.x * width
             if let picked, abs(picked.x - slot.x) < 40 { continue }
-            if data.dense && left < previousEnd + 14 { continue }
+            if left < previousEnd + 14 { continue }
             ctx.draw(label(date), at: CGPoint(x: placement.x, y: plot.maxY + 10), anchor: placement.anchor)
             previousEnd = left + width
         }
@@ -802,10 +819,10 @@ private struct PerformanceCanvas: View {
         ctx.stroke(chartSegment(start, end), with: .color(Color.primary.opacity(0.45)), lineWidth: 1)
         if let value = slot.sample.value {
             let point = CGPoint(x: slot.x, y: axis.y(value, in: plot))
-            ctx.stroke(circle(point, radius: 6), with: .color(Color(NSColor.windowBackgroundColor)), lineWidth: 3)
+            ctx.stroke(circle(point, radius: 6), with: .color(tint(value).opacity(0.45)), lineWidth: 2)
             chartDot(ctx, point, radius: 4, tint(value))
         }
-        let date = axisDate(slot)
+        let date = axisDate(slot, seconds: true)
         let width = labelWidth(date) + 12
         let placement = labelPosition(slot.x, width: width, plot: plot)
         let x = placement.x - width * placement.anchor.x

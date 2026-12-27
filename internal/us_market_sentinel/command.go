@@ -1,4 +1,4 @@
-//go:build darwin
+//go:build darwin || windows
 
 package sentinel
 
@@ -109,7 +109,7 @@ func runToday(ctx context.Context, f Fetcher, style string, model Model) (Result
 	return out, store.save(in, out)
 }
 
-const usage = "SamuelData sentinel run [--style left_dca|right_confirm] [--force-refresh] [--json] [--progress-file path]\nSamuelData sentinel latest [--style left_dca|right_confirm] [--json]\nSamuelData sentinel calibrate [--force-refresh] [--json]\nSamuelData sentinel portfolio-ai run|latest [--force-refresh] [--progress-file path]\nSamuelData sentinel settings get|set\nSamuelData sentinel models <agy|opencode|codex|claude> [path]"
+const usage = "SamuelData sentinel run [--style left_dca|right_confirm] [--force-refresh] [--json] [--progress-file path]\nSamuelData sentinel latest [--style left_dca|right_confirm] [--json]\nSamuelData sentinel calibrate [--force-refresh] [--json]\nSamuelData sentinel portfolio-ai run|latest [--force-refresh] [--progress-file path] [--progress-stages-only]\nSamuelData sentinel settings get|set\nSamuelData sentinel models <agy|opencode|codex|claude> [path]"
 
 func Command(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {

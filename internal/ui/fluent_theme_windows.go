@@ -35,6 +35,21 @@ func fluentColors(dark bool) fluentPalette {
 	return fluentPalette{colorRef(249, 249, 249), colorRef(255, 255, 255), colorRef(235, 235, 235), colorRef(218, 218, 218), colorRef(27, 27, 27), colorRef(105, 105, 105), colorRef(0, 103, 192), colorRef(255, 255, 255), colorRef(196, 43, 28), false, false}
 }
 
+func themeFluentColors(theme string) fluentPalette {
+	p := systemFluentColors()
+	if p.nativeMenu {
+		return p
+	}
+	switch theme {
+	case "light":
+		return fluentColors(false)
+	case "dark":
+		return fluentColors(true)
+	default:
+		return p
+	}
+}
+
 func systemFluentColors() fluentPalette {
 	light, size := uint32(1), uint32(4)
 	key := winapi.UTF16(`Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`)

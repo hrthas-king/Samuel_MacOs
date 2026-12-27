@@ -1,4 +1,4 @@
-//go:build darwin
+//go:build darwin || windows
 
 package sentinel
 
@@ -943,8 +943,10 @@ func portfolioAICommand(ctx context.Context, dir string, args []string, stdout, 
 	flags.SetOutput(stderr)
 	force := flags.Bool("force-refresh", false, "重新获取宏观与新闻数据")
 	var progressPath string
+	var stagesOnly bool
 	if sub == "run" {
 		flags.StringVar(&progressPath, "progress-file", "", "追加 CLI 进度到文件")
+		flags.BoolVar(&stagesOnly, "progress-stages-only", false, "仅记录分析阶段，隐藏可能含有持仓金额的模型文字")
 	}
 	if err := flags.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -991,7 +993,7 @@ func portfolioAICommand(ctx context.Context, dir string, args []string, stdout, 
 			return fmt.Errorf("无法打开 CLI 进度文件: %w", err)
 		}
 		defer file.Close()
-		progress = &cliProgress{output: file}
+		progress = &cliProgress{output: file, stagesOnly: stagesOnly}
 		if cli, ok := model.(CLIModel); ok {
 			cli.progress = progress
 			model = cli

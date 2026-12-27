@@ -8,9 +8,11 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"runtime"
 	"runtime/debug"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/hrthas-king/Samuel/internal/app"
@@ -20,24 +22,38 @@ import (
 	"github.com/hrthas-king/Samuel/internal/network"
 	"github.com/hrthas-king/Samuel/internal/startup"
 	"github.com/hrthas-king/Samuel/internal/ui"
+	sentinel "github.com/hrthas-king/Samuel/internal/us_market_sentinel"
 	"github.com/hrthas-king/Samuel/internal/winapi"
+	"github.com/hrthas-king/Samuel/internal/workbench"
 )
 
-var version = "1.2.7"
+var version = "1.1.2"
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "sentinel" {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		err := sentinel.Command(ctx, os.Args[2:], os.Stdout, os.Stderr)
+		stop()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	diagnose := flag.Duration("diagnose", 0, "后台无窗口诊断持续时间，例如 10s")
 	runFor := flag.Duration("run-for", 0, "GUI 冒烟测试后自动退出，例如 15s")
 	output := flag.String("output", "", "诊断 JSON 输出路径（含公网 IP，请勿公开提交）")
 	probe := flag.Bool("probe", false, "执行一次网络与行情探针并在终端输出诊断报告")
 	dockLeft := flag.Bool("dock-left", false, "将悬浮条重置停靠到任务栏最左侧")
 	showDiag := flag.Bool("diagnostics", false, "打开当前运行实例的诊断窗口")
+	openView := flag.String("open", "", "启动后直接打开工作台视图：market|portfolio|bookkeeping|sentinel|settings")
 	showVersion := flag.Bool("version", false, "显示版本")
-	quit := flag.Bool("quit", false, "请求当前会话的 Samuel 正常退出")
+	quit := flag.Bool("quit", false, "请求当前会话的 Samuel Finance 正常退出")
 	flag.Parse()
 
 	if *showVersion {
-		fmt.Println("Samuel", version)
+		fmt.Println("Samuel Finance", version)
 		return
 	}
 	if *quit {
@@ -73,11 +89,13 @@ func main() {
 		os.Exit(1)
 	}
 
-	runtime.GOMAXPROCS(1)
-	debug.SetMemoryLimit(8 << 20)
-	debug.SetGCPercent(50)
+	if procs := runtime.NumCPU(); procs > 4 {
+		runtime.GOMAXPROCS(4)
+	}
+	debug.SetMemoryLimit(128 << 20)
+	debug.SetGCPercent(75)
 
-	err := run(*diagnose, *runFor, *output, *probe, *dockLeft, *showDiag)
+	err := run(*diagnose, *runFor, *output, *probe, *dockLeft, *showDiag, *openView)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		if *diagnose == 0 && *runFor == 0 && !*probe {
@@ -87,7 +105,7 @@ func main() {
 	}
 }
 
-func run(diagnose, runFor time.Duration, output string, probe, dockLeft, showDiag bool) error {
+func run(diagnose, runFor time.Duration, output string, probe, dockLeft, showDiag bool, openView string) error {
 	if diagnose == 0 {
 		release, exists, err := winapi.SingleInstance()
 		if err != nil {
@@ -165,6 +183,53 @@ func run(diagnose, runFor time.Duration, output string, probe, dockLeft, showDia
 		if enabled, err := startup.Enabled(); err == nil {
 			barUI.SetAutostart(enabled)
 		}
+
+		wb, wbErr := workbench.New(ctx, settings, workbench.Callbacks{
+			Version: version,
+			OnConfigChanged: func(next config.Config) {
+				barUI.ApplyExternalConfig(next)
+			},
+			OnRefresh: func() {
+				select {
+				case engine.Refresh <- struct{}{}:
+				default:
+				}
+			},
+			OnGroupChanged: func(groupID string) {
+				sendLatestGroup(engine.Group, groupID)
+			},
+			OnIntervalChange: func(seconds int) {
+				select {
+				case engine.Interval <- seconds:
+				default:
+				}
+			},
+			GetAutostart: func() bool {
+				enabled, err := startup.Enabled()
+				return err == nil && enabled
+			},
+			SetAutostart: func(enabled bool) error {
+				if err := startup.Set(enabled); err != nil {
+					return err
+				}
+				barUI.SetAutostart(enabled)
+				return nil
+			},
+			OnQuit: func() {
+				cancel()
+			},
+		})
+		if wbErr == nil {
+			if startErr := wb.Start(); startErr != nil {
+				wb = nil
+			} else {
+				defer wb.Close()
+				barUI.OnConfigSaved = func(next config.Config) {
+					wb.SyncConfig(next)
+				}
+			}
+		}
+
 		done := make(chan struct{})
 		startedEngine := false
 		err = barUI.Run(ctx, func() {
@@ -172,10 +237,18 @@ func run(diagnose, runFor time.Duration, output string, probe, dockLeft, showDia
 			if showDiag {
 				_, _ = winapi.SendWindowCommand(winapi.WMDiag)
 			}
+			if openView != "" && wb != nil {
+				go func() {
+					_ = wb.Open(openView)
+				}()
+			}
 			go func() {
 				engine.Run(ctx, settings.IntervalSeconds, func(s app.Snapshot) {
 					latest.Store(&s)
 					barUI.Publish(s)
+					if wb != nil {
+						wb.Publish(s)
+					}
 					if runFor > 0 {
 						if mem, err := winapi.ProcessMemory(); err == nil {
 							guiMemory = mem
@@ -191,10 +264,29 @@ func run(diagnose, runFor time.Duration, output string, probe, dockLeft, showDia
 						return
 					case group := <-barUI.GroupChanges:
 						sendLatestGroup(engine.Group, group)
+						if wb != nil {
+							wb.SyncConfig(config.Load())
+						}
 					case action := <-barUI.Actions:
 						switch action {
 						case ui.ActionExit:
 							cancel()
+						case ui.ActionOpenDashboard:
+							if wb != nil {
+								go func() { _ = wb.Open("market") }()
+							}
+						case ui.ActionOpenPortfolio:
+							if wb != nil {
+								go func() { _ = wb.Open("portfolio") }()
+							}
+						case ui.ActionOpenBookkeeping:
+							if wb != nil {
+								go func() { _ = wb.Open("bookkeeping") }()
+							}
+						case ui.ActionOpenSentinel:
+							if wb != nil {
+								go func() { _ = wb.Open("sentinel") }()
+							}
 						case ui.ActionRefresh:
 							select {
 							case engine.Refresh <- struct{}{}:

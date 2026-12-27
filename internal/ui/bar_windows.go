@@ -59,6 +59,13 @@ const (
 	ActionLanguageEnglish
 	ActionChartFirst
 	ActionChartSecond
+	ActionOpenDashboard
+	ActionOpenPortfolio
+	ActionOpenBookkeeping
+	ActionOpenSentinel
+	ActionThemeSystem
+	ActionThemeLight
+	ActionThemeDark
 )
 
 func GroupForAction(act Action) (string, bool) {
@@ -95,6 +102,7 @@ var scaleMenuLabels = map[int]string{
 const (
 	wmTray          = 0x8001
 	wmUpdate        = 0x8002
+	wmSyncConfig    = 0x8006
 	overlayAuxClass = "Samuel.OverlayAux"
 )
 
@@ -289,6 +297,8 @@ type UI struct {
 	customCancel   context.CancelFunc
 	customResults  chan pairValidation
 	saveSettings   func(config.Config) error
+	OnConfigSaved  func(config.Config)
+	pendingConfig  atomic.Pointer[config.Config]
 	validatePair   pairValidator
 	callback       uintptr
 }
@@ -331,6 +341,22 @@ func (u *UI) recalcScale() {
 
 func (u *UI) SetAutostart(enabled bool) { u.startup.Store(enabled) }
 func (u *UI) Config() config.Config     { return u.cfg }
+
+func (u *UI) notifyConfigSaved() {
+	if u.OnConfigSaved != nil {
+		u.OnConfigSaved(u.cfg)
+	}
+}
+
+// ApplyExternalConfig updates the Windows taskbar bar & menu settings when
+// changed from the Workbench window.
+func (u *UI) ApplyExternalConfig(next config.Config) {
+	copyCfg := next
+	u.pendingConfig.Store(&copyCfg)
+	if u.hwnd != 0 {
+		postMessage.Call(u.hwnd, wmSyncConfig, 0, 0)
+	}
+}
 
 func (u *UI) Publish(s app.Snapshot) {
 	if desired, ok := u.desiredGroup.Load().(string); ok && desired != "" && s.MarketGroup != desired {
@@ -636,7 +662,7 @@ func (u *UI) buildMenu() (uintptr, map[Action]customMenuCommand) {
 		appendMenu.Call(menu, flags, uintptr(id), uintptr(unsafe.Pointer(p)))
 	}
 
-	add(0, "Samuel  "+u.version, 2)
+	add(0, "Samuel Finance  "+u.version, 2)
 	s := u.latest.Load()
 	if s != nil {
 		ip := s.Geo.IP
@@ -660,6 +686,11 @@ func (u *UI) buildMenu() (uintptr, map[Action]customMenuCommand) {
 			add(action, "分时详情 · "+quoteName(u.Language(), u.chartView(symbol)), 0)
 		}
 	}
+	add(0, "", 0x800)
+	add(ActionOpenPortfolio, "我的持仓（含收益曲线与 AI 总结）", 0)
+	add(ActionOpenBookkeeping, "记账（收支 / 预算 / 投资转入）", 0)
+	add(ActionOpenSentinel, "美股宏观情绪与择时", 0)
+	add(ActionOpenDashboard, "打开工作台（行情 / 持仓 / 记账 / 宏观）", 0)
 	add(0, "", 0x800)
 	add(ActionRefresh, "立即刷新 IP 与行情", 0)
 
@@ -705,6 +736,30 @@ func (u *UI) buildMenu() (uintptr, map[Action]customMenuCommand) {
 		colorLabel = "涨跌配色：红涨绿跌"
 	}
 	add(ActionToggleColor, colorLabel, 0)
+	themeMenu, _, _ := createMenu.Call()
+	if themeMenu != 0 {
+		curTheme := config.NormalizeTheme(u.cfg.Theme)
+		themeName := "跟随系统"
+		for _, opt := range []struct {
+			action Action
+			value  string
+			label  string
+		}{
+			{ActionThemeSystem, config.ThemeSystem, "跟随系统"},
+			{ActionThemeLight, config.ThemeLight, "浅色"},
+			{ActionThemeDark, config.ThemeDark, "深色"},
+		} {
+			flags := uintptr(0)
+			if curTheme == opt.value {
+				flags = 8
+				themeName = opt.label
+			}
+			label := winapi.UTF16(u.tr(opt.label))
+			appendMenu.Call(themeMenu, flags, uintptr(opt.action), uintptr(unsafe.Pointer(label)))
+		}
+		themeTitle := winapi.UTF16(u.tr("主题外观（当前：" + themeName + "）"))
+		appendMenu.Call(menu, 0x10, themeMenu, uintptr(unsafe.Pointer(themeTitle)))
+	}
 	u.appendLanguageMenu(menu)
 
 	add(0, "", 0x800)
@@ -853,7 +908,19 @@ func (u *UI) handleAction(act Action) {
 		}
 		if err := u.setLanguage(language); err != nil {
 			u.showError(err)
+		} else {
+			u.notifyConfigSaved()
 		}
+	case ActionThemeSystem, ActionThemeLight, ActionThemeDark:
+		theme := config.ThemeSystem
+		if act == ActionThemeLight {
+			theme = config.ThemeLight
+		} else if act == ActionThemeDark {
+			theme = config.ThemeDark
+		}
+		u.cfg.Theme = theme
+		_ = u.saveSettings(u.cfg)
+		u.notifyConfigSaved()
 	case ActionTrayIconApplication, ActionTrayIconNetwork:
 		style := config.TrayIconApplication
 		if act == ActionTrayIconNetwork {
@@ -861,22 +928,26 @@ func (u *UI) handleAction(act Action) {
 		}
 		if err := u.setTrayIcon(style); err != nil {
 			u.showError(err)
+		} else {
+			u.notifyConfigSaved()
 		}
 	case ActionToggleNetDetail:
 		u.cfg.ShowNetDetail = !u.cfg.ShowNetDetail
 		invalidateRect.Call(u.hwnd, 0, 0)
-		_ = config.Save(u.cfg)
+		_ = u.saveSettings(u.cfg)
+		u.notifyConfigSaved()
 	case ActionToggleLock:
 		u.hideTooltip()
 		u.cfg.Locked = !u.cfg.Locked
 		u.applyLockStyle()
-		_ = config.Save(u.cfg)
+		_ = u.saveSettings(u.cfg)
 	case ActionDockLeft:
 		u.dockLeft()
 	case ActionToggleColor:
 		u.cfg.UpIsRed = !u.cfg.UpIsRed
 		invalidateRect.Call(u.hwnd, 0, 0)
-		_ = config.Save(u.cfg)
+		_ = u.saveSettings(u.cfg)
+		u.notifyConfigSaved()
 	case ActionDiagnostics:
 		u.showDiagnostics()
 	default:
@@ -917,10 +988,12 @@ func (u *UI) handleAction(act Action) {
 				u.latest.Store(&snap)
 				invalidateRect.Call(u.hwnd, 0, 0)
 			}
+			u.notifyConfigSaved()
 		} else if act == ActionInterval1 || act == ActionInterval2 || act == ActionInterval5 {
 			n := map[Action]int{ActionInterval1: 1, ActionInterval2: 2, ActionInterval5: 5}[act]
 			u.cfg.IntervalSeconds = n
-			_ = config.Save(u.cfg)
+			_ = u.saveSettings(u.cfg)
+			u.notifyConfigSaved()
 		}
 		select {
 		case u.Actions <- act:
@@ -956,6 +1029,20 @@ func (u *UI) windowProc(hwnd uintptr, msg uint32, wparam, lparam uintptr) uintpt
 		return 0
 	case 0x0014: // WM_ERASEBKGND
 		return 1
+	case wmSyncConfig:
+		if next := u.pendingConfig.Swap(nil); next != nil {
+			u.cfg.Language = locale.Normalize(next.Language)
+			u.language.Store(u.cfg.Language)
+			u.cfg.Theme = config.NormalizeTheme(next.Theme)
+			u.cfg.IntervalSeconds = next.IntervalSeconds
+			u.cfg.ShowNetDetail = next.ShowNetDetail
+			u.cfg.UpIsRed = next.UpIsRed
+			u.cfg.MarketGroup = next.MarketGroup
+			u.cfg.CustomPairs = next.CustomPairs
+			u.desiredGroup.Store(next.MarketGroup)
+			invalidateRect.Call(u.hwnd, 0, 0)
+		}
+		return 0
 	case wmUpdate:
 		u.updatePending.Store(false)
 		if s := u.latest.Load(); s != nil {
