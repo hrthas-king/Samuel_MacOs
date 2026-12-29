@@ -396,7 +396,8 @@
       const pinTag = S.intradayPinned !== null && S.intradayHover === null ? ` [${tr('已固定', 'Pinned')}]` : '';
       readout.innerHTML = `
         <span>${tr('北京时间', 'Beijing')} ${esc(t)}${pinTag} · <strong>${fmtAmt(ptPrice)}</strong> <span class="${pnlClass(pct)}">${fmtPct(pct, true)}</span></span>
-        <span class="subtle">${tr('10:00 至次日 09:00 · 悬停取点，单击固定', '10:00 → next 09:00 BJT · Hover inspect, click to pin')}</span>
+        <span class="subtle">${chart.partial ? tr('部分报价缺失，连线仅供参考', 'Missing quotes · gaps connected') :
+          (chart.usSession ? tr('美股 23 小时', 'US 23h') : tr('10:00 至次日 09:00', '10:00 → next 09:00 BJT')) + tr(' · 悬停取点，单击固定', ' · Hover to inspect, click to pin')}</span>
       `;
     }
     window.SamuelCharts.renderIntradayChart(canvas, chart, {

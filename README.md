@@ -2,9 +2,9 @@
 
 <img src="assets/icon.png" alt="Samuel Finance 应用图标" width="160">
 
-**面向个人投资者与日常理财者的全栈本地财务终端——集实时跨市场行情、网络出口感知、独立人民币生活记账与预算、多账户高精度持仓账本（含时间加权收益曲线与场外基金 24×5 基准跟踪）、美股宏观情绪择时及 AI 持仓研判于一体（v1.1.2）。**
+**Samuel Finance v1.1.3** 在 Windows 任务栏和 macOS 菜单栏显示跨市场行情与网络状态。你可以在本地管理生活收支、预算和多账户持仓，查看收益曲线、美股宏观指标与 AI 持仓总结。
 
-[![Release](https://img.shields.io/badge/Release-v1.1.2-0067C0)](https://github.com/hrthas-king/Samuel_MacOs/releases/latest)
+[![Release](https://img.shields.io/badge/Release-v1.1.3-0067C0)](https://github.com/hrthas-king/Samuel_MacOs/releases/tag/v1.1.3)
 [![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011%20(amd64%20%2F%20arm64)-0078D4)](https://github.com/hrthas-king/Samuel_MacOs/releases/latest)
 [![macOS](https://img.shields.io/badge/macOS-13%2B%20Universal-000000)](https://github.com/hrthas-king/Samuel_MacOs/releases/latest)
 ![Go](https://img.shields.io/badge/Go-1.24%2B-00ADD8)
@@ -12,6 +12,16 @@
 ![License](https://img.shields.io/badge/license-MIT-blue)
 [![CI](https://github.com/hrthas-king/Samuel_MacOs/actions/workflows/ci.yml/badge.svg)](https://github.com/hrthas-king/Samuel_MacOs/actions/workflows/ci.yml)
 [![macOS Build](https://github.com/hrthas-king/Samuel_MacOs/actions/workflows/macos.yml/badge.svg)](https://github.com/hrthas-king/Samuel_MacOs/actions/workflows/macos.yml)
+
+**下载 v1.1.3**　[Windows x64](https://github.com/hrthas-king/Samuel_MacOs/releases/download/v1.1.3/Samuel-Finance-1.1.3-windows-amd64.zip) · [Windows ARM64](https://github.com/hrthas-king/Samuel_MacOs/releases/download/v1.1.3/Samuel-Finance-1.1.3-windows-arm64.zip) · [macOS 通用版](https://github.com/hrthas-king/Samuel_MacOs/releases/download/v1.1.3/Samuel-Finance-1.1.3-macos-universal.zip) · [SHA-256 校验值](https://github.com/hrthas-king/Samuel_MacOs/releases/download/v1.1.3/SHA256SUMS.txt)
+
+### v1.1.3 修复美股 23 小时分时图
+
+打开美股股票或 ETF 卡片，就能查看当前交易日已经发生的走势。程序会预取夜盘历史，并随新成交更新曲线。重开卡片或在同一交易日重启应用时，会先显示已缓存的价格。
+
+<img src="docs/images/us-intraday-1.1.3.png" width="546" alt="macOS 分时图示例，NVDA 从北京时间 10:00 的夜盘连续显示到 17:13 的盘前">
+
+图中最新点为北京时间 17:13:49。横轴覆盖整个交易日，右侧空白留给之后的行情。查看[发布说明](docs/releases/v1.1.3.md)和[更新日志](docs/CHANGELOG.md#samuel-finance-113)。
 
 > **关于名字与初心**
 >
@@ -67,7 +77,7 @@
   - **Windows 原生版（纯 Go Win32 + 零依赖内置桌面工作台）**：
     - **任务栏透明悬浮条**：基于 Win32 `UpdateLayeredWindow` 逐像素 Alpha 合成，留白完全透明贴合任务栏；支持解锁自由拖拽、**锁定位置（鼠标穿透不误触）**、一键停靠任务栏最左侧、**6 档显示大小（75% 迷你 / 85% 紧凑 / 90% 适中 / 100% 标准 / 115% 放大 / 130% 特大）**及多显示器 Per-Monitor DPI v2 自适应。
     - **系统托盘与 Fluent 级联菜单**：支持在 **Samuel 霓虹 S 应用图标**与**动态网络状态图标（地区/上下行）**之间切换；右键弹出类 TranslucentTB 的 Fluent 圆角菜单（支持深浅色、滚轮/键盘滚动、高对比度与屏幕阅读器自动回退系统原生菜单），顶部直达**我的持仓、记账、美股宏观、完整工作台**与两只标的的原生 GDI+ 分时卡片。
-    - **内置安全回环桌面工作台**：零外部运行时依赖（单文件 `Samuel Finance.exe`，约 11.5 MB），通过随机 256-bit 令牌保护的本地回环服务启动独立桌面窗口（自动复用 Windows 10/11 内置 Edge App 模式或 Chrome App 模式，支持原生文件保存/打开对话框与开机自启），与 macOS 1.1.2 保持 **100% 功能对齐**。
+    - **内置桌面工作台**通过本地回环服务启动独立窗口，复用 Edge 或 Chrome 的应用模式，支持原生文件对话框与开机自启。任务栏卡片与工作台共享美股分时缓存。
 - **有什么用**：工作、写代码或看文档时，无需切出浏览器或手机 App，余光扫一眼任务栏/菜单栏就能掌握市场与网络状态；需要深度复盘持仓、记账或看宏观时，一键呼出独立桌面窗口，用完即关。
 - **有什么意义**：把“金融与财务工具”从高干扰、吸注意力的消费级 App 还原成**低打扰、常驻级、工程化的生产力基础设施**。
 
@@ -104,7 +114,7 @@
     | 沪深指数 | 上证指数 (`000001`) / 深证成指 (`399001`) | 沪深双核心大盘 |
   - **自定义股票 / ETF 组合（支持中美混合配对）**：支持 6 位沪深北 A 股与场内 ETF（含沪 `5/6`、深 `0/1/3`、北交所 `4/8/92` 号段）以及美股股票/ETF（如 `AAPL`、`NVDA`、`VOO`、`BRK.B`），支持如 `NVDA / 159632` 的跨市场自由配对；后台联网校验代码合法性与真实名称，原子保存并支持一键切换与删除。
   - **五态交易时段信号灯与交接防跳值**：准确区分 `☀ 盘前`、`🟢 盘中`、`🔵 盘后`、`🌙 夜盘（Blue Ocean ATS）`、`⚪ 休市/周末`；自动处理冬夏令时、提前收盘与法定节假日；在夜盘切盘前等时段交接期间保留最近核实报价、拒绝常规收盘回退或旧时间倒退覆盖。
-  - **锁定来源 + 429 自动冷却 + 并行公共图表回退**：美股/欧洲锁定 Yahoo，中国/港股/日韩/商品锁定腾讯，故障绝不静默跨源混拼；Yahoo 返回 HTTP 429 时自动冷却退避 30 秒并在菜单栏灰显加 `!` 提示；认证接口单侧失败时并行调用同源公开图表接口补齐可核实常规报价。
+  - **行情来源与重试**。美股和欧洲的主报价来自 Yahoo Finance，中国内地、香港、日韩和商品使用腾讯行情。Yahoo 返回 HTTP 429 时，主报价轮询暂停 30 秒。美股分时图另用 Robinhood 补充历史和最新成交，这些补充数据仅用于图表，不参与持仓估值或收益计算。
   - **缩写分组与菜单实时涨跌幅**：macOS 分组选择器收起时显示简洁缩写（如 `VOO/QQQ`、`NDX/SPX`、`CAC40/DAX`），展开保留完整中英文名称；Windows Fluent 菜单展开时后台独立小批次刷新全部 11 组及自定义组合的涨跌百分比，无需来回切换即可一览全球市场冷暖。
 - **有什么用**：覆盖美股、A 股、港股、欧股、日韩及黄金原油，无论是盯盘美股 24 小时夜盘、看场内纳指 ETF 溢价联动，还是同时关注持仓里的中美两只核心重仓股，都能一屏直达。
 - **有什么意义**：坚决杜绝“把盘前当盘中、把全天涨幅当夜盘涨幅、拿期货伪装现金指数、拿轮询时间伪装成交时间”等行业常见数据失真问题，让每一个跳动的数字都经得起溯源核对。
@@ -114,7 +124,9 @@
 ### 4. 统一北京时间分时详情、盘口基本面、个股美元市值、指数 10 年估值分位、宏观日历与关联资讯
 
 - **完整功能**：
-  - **统一北京时间 `10:00` → 次日 `09:00` 分时图**：全球所有标的共用同一条 23 小时横轴（`09:00–10:00` 保留刚结束窗口），跨午夜连续绘制、相邻有效数据间隔超 15 分钟自动断线留白不插值造假；支持鼠标悬停十字准星查看具体时刻、价格与相对基准涨跌幅，单击固定该点再点取消。
+  - **美股 23 小时分时图**按纽约时间 21:00 至次日 20:00 展示股票和 ETF。横轴使用北京时间，冬令时为 10:00 至次日 09:00，夏令时为 09:00 至次日 08:00。每日暂停时段与周末保留上一交易窗口。
+  - **历史与实时更新**。当前组合会预取 Robinhood 全时段 5 分钟行情，打开卡片再合并 Yahoo Finance 分时和最新成交。主报价缺失、过旧或只提供昨收时，分时图会尝试用带成交时间的备用报价更新。数据源暂时不可用时保留已有走势。遇到超过 15 分钟的缺口，图上会显示提示，连接相邻实价的线段不会生成新的成交记录。
+  - **其他标的**沿用北京时间 10:00 至次日 09:00 的窗口，超过 15 分钟的间隔留白。悬停可查看时间、价格和相对基准涨跌幅，单击固定，再次单击取消。
   - **上次已完成常规盘收盘**：自动过滤未完成日线，独立展示最近一个已完成常规盘的日期与收盘涨跌幅。
   - **盘口、基本面与财报倒计时**：按需后台加载并独立缓存——今开、最高、最低、前收、成交量/成交额、52 周区间、日内振幅、跟踪标的/期货合约说明、预期市盈率（Forward PE）、基本 EPS 与报告期，以及可核实的下一期/最近一期财报日期与倒计时（A 股区分预约披露与实际披露）。
   - **个股美元总市值**：在个股报价下方实时展示统一美元口径的总市值（`K / M / B / T`），美股延长时段按最新价估算标注 `≈`，A 股按实时 `USD/CNY` 汇率折算，ETF/指数/期货不误显示公司市值。
@@ -245,16 +257,14 @@
 
 ## 三、下载与安装（Windows & macOS）
 
-前往 **[Samuel Finance v1.1.2 Releases 页面](https://github.com/hrthas-king/Samuel_MacOs/releases/latest)** 下载对应系统安装包与校验文件 `SHA256SUMS.txt`：
+在 [Samuel Finance v1.1.3 发布页](https://github.com/hrthas-king/Samuel_MacOs/releases/tag/v1.1.3)下载适合系统的安装包，并将 `SHA256SUMS.txt` 保存至同一目录。升级前请先退出旧版，可沿用已有配置与账本。
 
 ### Windows 10 / 11（amd64 & arm64）
 
-1. 下载安装包：
-   - 常规 x64 电脑：`Samuel-Finance-1.1.2-windows-amd64.zip`
-   - Windows ARM 设备（如 Surface Pro X / 骁龙本）：`Samuel-Finance-1.1.2-windows-arm64.zip`
-2. 校验完整性（可选，在 PowerShell 执行）：
+1. Intel 和 AMD 的 x64 电脑选 `Samuel-Finance-1.1.3-windows-amd64.zip`，ARM64 电脑选 `Samuel-Finance-1.1.3-windows-arm64.zip`。
+2. 在下载目录用 PowerShell 校验已下载的 Windows 压缩包。输出应与 `SHA256SUMS.txt` 中同名文件的值一致。
    ```powershell
-   Get-FileHash .\Samuel-Finance-1.1.2-windows-amd64.zip -Algorithm SHA256
+   Get-FileHash .\Samuel-Finance-1.1.3-windows-*.zip -Algorithm SHA256
    ```
 3. 如正在运行旧版 Samuel / PulseBar，先右键托盘退出。解压后直接双击运行 **`Samuel Finance.exe`**（纯单文件、无需安装 Go 或任何外部运行时）。
 4. 使用方式：
@@ -265,10 +275,10 @@
 
 ### macOS 13+（Apple Silicon & Intel Universal）
 
-1. 下载通用安装包：`Samuel-Finance-1.1.2-macos-universal.zip`（同时原生兼容 M 系列与 Intel Mac，无需额外运行时）。
-2. 校验完整性（可选）：
+1. 下载 `Samuel-Finance-1.1.3-macos-universal.zip`，同一个安装包可在 Apple Silicon 和 Intel Mac 上运行。
+2. 在下载目录校验 macOS 安装包，输出应包含 `OK`。
    ```sh
-   shasum -a 256 -c SHA256SUMS.txt
+   grep -F 'Samuel-Finance-1.1.3-macos-universal.zip' SHA256SUMS.txt | shasum -a 256 -c -
    ```
 3. 退出旧版后解压，将 `Samuel Finance.app` 拖入 **应用程序（Applications）** 并启动（自动沿用原 Samuel 数据目录的账本、设置与收益历史）。
    > **首次打开提示**：安装包采用临时签名（ad-hoc signing），尚未经过 Apple 公证；若首次启动被 Gatekeeper 提示拦截，请在 **系统设置 → 隐私与安全性** 中点击「仍要打开」。
@@ -283,6 +293,7 @@
 | 文件 / 目录 | macOS 默认路径 | Windows 默认路径 | 用途 |
 | --- | --- | --- | --- |
 | 主配置 | `~/Library/Application Support/Samuel/config.json` | `%LOCALAPPDATA%\PulseBar\config.json` | 组合、刷新间隔、语言、主题、配色、悬浮条位置与缩放 |
+| 美股分时缓存 | `~/Library/Application Support/Samuel/us_intraday.json` | `%LOCALAPPDATA%\PulseBar\us_intraday.json` | 单个交易窗口内最多 16 个标的的代码、时间与价格，不含持仓数量和账户信息 |
 | 持仓账本 | `~/Library/Application Support/Samuel/portfolio.json` | `%LOCALAPPDATA%\PulseBar\portfolio.json` | 多账户交易流水、期初快照、基准跟踪与估值模式 |
 | 收益历史 | `~/Library/Application Support/Samuel/portfolio_history.json` | `%LOCALAPPDATA%\PulseBar\portfolio_history.json` | 日点/分时估值轨迹、报价/汇率证据与出入金边界 |
 | 记账账本 | `~/Library/Application Support/Samuel/bookkeeping.json` | `%LOCALAPPDATA%\PulseBar\bookkeeping.json` | 独立人民币生活收支、自定义分类与月度预算（首次写入创建） |
@@ -337,17 +348,17 @@ CGO_ENABLED=0 go vet ./...
 gofmt -l cmd internal
 
 # 构建 Windows amd64 + arm64 发布压缩包（支持在 macOS / Linux / Windows 跨平台编译，输出至 dist/）
-bash scripts/build-windows.sh 1.1.2
+bash scripts/build-windows.sh 1.1.3
 
 # 构建 macOS Apple Silicon + Intel Universal App（需在 macOS 运行，输出至 dist/）
-bash scripts/build-macos.sh 1.1.2
+bash scripts/build-macos.sh 1.1.3
 ```
 
 在 Windows PowerShell 上也可直接运行完整验证与打包脚本：
 
 ```powershell
 .\scripts\verify.ps1
-.\scripts\package.ps1 -Version 1.1.2
+.\scripts\package.ps1 -Version 1.1.3
 ```
 
 ### 源码结构导航

@@ -63,6 +63,7 @@ struct Intraday: Decodable {
     let base: Double
     let digits: Int
     let loading, sampled: Bool
+    let usSession, partial, backupTrade: Bool?
     let detail: Detail
 }
 

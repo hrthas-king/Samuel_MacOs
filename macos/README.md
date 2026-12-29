@@ -4,18 +4,22 @@ Samuel Finance 在 Mac 菜单栏显示网络状态和两只标的的涨跌幅。
 
 ## 下载与升级
 
-**1.1.2** 适用于 **macOS 13 或更新版本**。Apple Silicon 和 Intel Mac 共用一个安装包。
+**1.1.3** 适用于 **macOS 13 或更新版本**。Apple Silicon 和 Intel Mac 共用一个安装包。
 
-1. 在 [v1.1.2 下载页](https://github.com/hrthas-king/Samuel_MacOs/releases/tag/v1.1.2)下载 `Samuel-Finance-1.1.2-macos-universal.zip`。
+1. 在 [v1.1.3 下载页](https://github.com/hrthas-king/Samuel_MacOs/releases/tag/v1.1.3)下载 `Samuel-Finance-1.1.3-macos-universal.zip`。
 2. 在菜单栏行情条的齿轮菜单中退出正在运行的 Samuel 或 Samuel Finance。
 3. 解压 ZIP，将 `Samuel Finance.app` 拖到 Finder 的「应用程序」并打开。升级后可以继续使用现有的账本、设置和收益历史。
 
-发布包采用临时签名（ad hoc），Apple 公证状态可在发布页核对。压缩包校验值见同页的 `SHA256SUMS.txt`。下载两个文件后，可在终端进入所在目录运行 `shasum -a 256 -c SHA256SUMS.txt`。
+发布包采用临时签名（ad hoc），未经 Apple 公证。将同一发布页的 `SHA256SUMS.txt` 与安装包放在一起，在该目录中运行以下命令，只校验 macOS 包。
+
+```sh
+grep -F 'Samuel-Finance-1.1.3-macos-universal.zip' SHA256SUMS.txt | shasum -a 256 -c -
+```
 
 ## 查看行情、持仓、记账与 AI 总结
 
 - 点击菜单栏打开面板，从顶部选择行情分组（收起时显示如 `VOO/QQQ`、`CAC40/DAX` 等缩写，展开保留完整分组说明）。美股和欧洲指数使用 Yahoo Finance，中国内地、香港、日韩和商品组合使用腾讯行情。
-- 点击任一标的查看分时。悬停显示具体时刻、价格和涨跌幅，单击固定。分时图按北京时间 10:00 至次日 09:00 绘制，报价时间按交易所时区显示。
+- 点击任一标的查看分时。悬停显示具体时刻、价格和涨跌幅，单击固定。美股股票和 ETF 的 23 小时分时横轴在冬令时为北京时间 10:00 至次日 09:00，夏令时为 09:00 至次日 08:00。其他标的仍为北京时间 10:00 至次日 09:00。卡片顶部的报价时间按交易所时区显示。
 - 点击圆箭头请求刷新。齿轮里可调整刷新间隔、界面语言、主题外观（跟随系统 / 浅色 / 深色）、涨跌配色和自定义组合，也可启用「登录时启动」。
 - 「持仓」打开独立可缩放窗口，可查看多账户持仓、收益曲线、场外基金基准估值与 AI 总结。收益曲线支持今日分时与历史区间，并提供收益率、收益额、总资产三种指标。持仓表底部可查看按北京时间计算的今日账户收益。
 - 「记账」打开独立人民币生活账本窗口（与持仓窗口可同时使用，断网亦可用）：支持手填期初余额（含补录前移基准日）、一级/二级分类（内置常用餐饮/交通/住房/工资等子类并可自定义扩展与归档）、按月总预算与 80%/100%/超支/零预算精确预警、每日筛选小计、自然日/自然月收支与期末现金图表及一/二级支出与收入明细汇总（容纳负结余），以及锁定快照后导出「流水 / 月度预算 / 收支与现金汇总」Excel（`.xlsx`）。
@@ -30,6 +34,10 @@ Samuel Finance 在 Mac 菜单栏显示网络状态和两只标的的涨跌幅。
 在「记账 → 记一笔」选择「投资转入」和目标持仓账户。保存后，这笔金额计入记账现金流出与持仓人民币入金。月报、年报和 Excel 单列投资转入，消费分类与预算按花销统计。转入的金额、日期和目标账户可在记账中编辑。
 
 ## 行情更新与故障排查
+
+1.1.3 起，程序在后台为当前组合中的美股预取 Robinhood 全时段 5 分钟行情，并持续记录有效成交价。打开卡片可合并 Yahoo Finance 分时，右下角显示最新点的北京时间。主报价缺失、过旧或仅提供昨收时，曲线可使用 Robinhood 的带时间戳成交价，右下角会标明来源和价格。此补充报价仅用于分时图，卡片顶部及持仓估值仍以原行情源为准。
+
+网络或数据源暂时不可用时继续显示已取得的点，缺报区间的连线只用于展示。当前交易日的标的代码、时间和价格缓存在 `us_intraday.json`，最多保留 16 个标的。
 
 1.3.2 起在 Yahoo 认证报价失败或只返回一个标的时，并行补取缺失标的的同源公开图表报价。备用接口显示可核实的常规报价，详情会标注上次报价的时段和时间。Yahoo 返回 HTTP 429 时，常规行情轮询等待 30 秒再请求。
 
@@ -51,6 +59,6 @@ go test ./...
 bash scripts/build-macos.sh
 ```
 
-通用安装包输出到 `dist/Samuel-Finance-1.1.2-macos-universal.zip`。应用设置（`config.json`）、持仓账本（`portfolio.json`）、持仓收益历史（`portfolio_history.json`）、记账账本（`bookkeeping.json`）与宏观/AI 总结快照保存在 `~/Library/Application Support/Samuel/`。
+通用安装包输出到 `dist/Samuel-Finance-1.1.3-macos-universal.zip`。应用设置（`config.json`）、美股分时缓存（`us_intraday.json`）、持仓账本（`portfolio.json`）、持仓收益历史（`portfolio_history.json`）、记账账本（`bookkeeping.json`）与宏观/AI 总结快照保存在 `~/Library/Application Support/Samuel/`。
 
-[更新记录](../docs/CHANGELOG.md#samuel-finance-112) · [发布说明](../docs/releases/v1.1.2.md) · [项目首页](../README.md)
+[更新记录](../docs/CHANGELOG.md#samuel-finance-113) · [发布说明](../docs/releases/v1.1.3.md) · [项目首页](../README.md)

@@ -98,7 +98,11 @@ func (u *UI) showChart(symbol string, activation chartActivation) {
 		ready := func() {
 			postMessage.Call(hwnd, wmChartReady, 0, 0)
 		}
-		u.chart = &chartFlyout{client: market.NewIntradayClient(ctx, ready), detailClient: market.NewDetailClient(ctx, ready)}
+		client := u.ChartClient
+		if client == nil {
+			client = market.NewIntradayClient(ctx, ready)
+		}
+		u.chart = &chartFlyout{client: client, detailClient: market.NewDetailClient(ctx, ready)}
 	}
 	c := u.chart
 	if c.hwnd == 0 {

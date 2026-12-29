@@ -287,6 +287,7 @@ type UI struct {
 	customPanel    *customPanel
 	flyout         *fluentMenu
 	chart          *chartFlyout
+	ChartClient    *market.IntradayClient
 	chartContext   context.Context
 	menuContext    context.Context
 	menuFetch      func(context.Context, []string) (map[string]market.SymbolResult, error)

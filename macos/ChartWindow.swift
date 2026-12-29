@@ -21,6 +21,18 @@ struct ChartWindow: Decodable {
         return format
     }()
 
+    private static let quoteClock: DateFormatter = {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.timeZone = TimeZone(secondsFromGMT: 8 * 3600)
+        format.dateFormat = "HH:mm:ss"
+        return format
+    }()
+
+    func quoteTime(_ stamp: Int64) -> String {
+        Self.quoteClock.string(from: Date(timeIntervalSince1970: Double(stamp)))
+    }
+
     func label(_ stamp: Int64) -> String {
         Self.clock.string(from: Date(timeIntervalSince1970: Double(stamp)))
     }
@@ -44,7 +56,9 @@ struct ChartWindow: Decodable {
             index = lo
         }
         let stamp = points[index].time
-        if lo == 0 || lo == points.count || breaks.contains(lo) {
+        // US charts visually join sparse trades. Still inspect only real data
+        // near an endpoint when the intervening prices are unknown.
+        if lo == 0 || lo == points.count || breaks.contains(lo) || points[lo].time - points[lo - 1].time > 15 * 60 {
             guard abs(self.fraction(stamp) - fraction) <= tolerance else { return nil }
         }
         return stamp

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -26,7 +27,7 @@ import (
 	"github.com/hrthas-king/Samuel/internal/watchlist"
 )
 
-var version = "1.1.2"
+var version = "1.1.3"
 
 type command struct {
 	Action  string          `json:"action"`
@@ -245,7 +246,11 @@ func run() error {
 	defer portTicker.Stop()
 	port.triggerFetches(ctx, true)
 
-	var intraday *market.IntradayClient
+	intraday := market.NewIntradayClient(ctx, notify)
+	intraday.UseUSCache(filepath.Join(filepath.Dir(config.Path()), "us_intraday.json"), time.Now())
+	defer intraday.SaveUSCache()
+	cacheTicker := time.NewTicker(time.Minute)
+	defer cacheTicker.Stop()
 	var detail *market.DetailClient
 	var current activeChart
 	var snapshot app.Snapshot
@@ -289,6 +294,10 @@ func run() error {
 		case s := <-snapshots:
 			snapshot = s
 			port.coord.ObserveMainQuotes(s.Quotes, s.At)
+			intraday.ObserveUS(views(snapshot, cfg.MarketGroup), time.Now())
+		case <-cacheTicker.C:
+			intraday.SaveUSCache()
+			continue
 		case <-changes:
 		case res := <-port.quotesCh:
 			if !port.coord.HandleQuoteFetch(res) {
@@ -396,8 +405,8 @@ func run() error {
 			case "open":
 				for _, view := range views(snapshot, cfg.MarketGroup) {
 					if view.Symbol == cmd.Value {
-						if intraday == nil {
-							intraday, detail = market.NewIntradayClient(ctx, notify), market.NewDetailClient(ctx, notify)
+						if detail == nil {
+							detail = market.NewDetailClient(ctx, notify)
 						}
 						if current.symbol != cmd.Value {
 							current = activeChart{symbol: cmd.Value}
@@ -408,6 +417,7 @@ func run() error {
 				}
 			case "close":
 				current = activeChart{}
+				intraday.SaveUSCache()
 			case "refresh":
 				offer(engine.Refresh, struct{}{})
 				if cfg.MarketGroup == market.GroupTop2US {

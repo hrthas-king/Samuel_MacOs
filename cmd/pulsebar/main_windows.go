@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"sync/atomic"
@@ -27,7 +28,7 @@ import (
 	"github.com/hrthas-king/Samuel/internal/workbench"
 )
 
-var version = "1.1.2"
+var version = "1.1.3"
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "sentinel" {
@@ -230,6 +231,13 @@ func run(diagnose, runFor time.Duration, output string, probe, dockLeft, showDia
 			}
 		}
 
+		if wb != nil {
+			barUI.ChartClient = wb.IntradayClient()
+		} else {
+			barUI.ChartClient = market.NewIntradayClient(ctx, nil)
+		}
+		barUI.ChartClient.UseUSCache(filepath.Join(filepath.Dir(config.Path()), "us_intraday.json"), time.Now())
+		defer barUI.ChartClient.SaveUSCache()
 		done := make(chan struct{})
 		startedEngine := false
 		err = barUI.Run(ctx, func() {
@@ -245,6 +253,7 @@ func run(diagnose, runFor time.Duration, output string, probe, dockLeft, showDia
 			go func() {
 				engine.Run(ctx, settings.IntervalSeconds, func(s app.Snapshot) {
 					latest.Store(&s)
+					barUI.ChartClient.ObserveUS(s.Quotes, time.Now())
 					barUI.Publish(s)
 					if wb != nil {
 						wb.Publish(s)
@@ -258,10 +267,14 @@ func run(diagnose, runFor time.Duration, output string, probe, dockLeft, showDia
 				close(done)
 			}()
 			go func() {
+				cacheTicker := time.NewTicker(time.Minute)
+				defer cacheTicker.Stop()
 				for {
 					select {
 					case <-ctx.Done():
 						return
+					case <-cacheTicker.C:
+						barUI.ChartClient.SaveUSCache()
 					case group := <-barUI.GroupChanges:
 						sendLatestGroup(engine.Group, group)
 						if wb != nil {

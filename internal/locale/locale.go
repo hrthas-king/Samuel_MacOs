@@ -278,6 +278,8 @@ var english = func() map[string]string {
 		{"等待报价…", "Waiting for a quote…"},
 		{"等待市值排名", "Waiting for ranking"},
 		{"含打开卡片后采样", "Includes observed quotes"},
+		{"美股 23 小时", "US 23h"},
+		{"部分报价缺失，连线仅供参考", "Missing quotes · gaps connected"},
 		{"暂无数据", "Unavailable"},
 		{"有效样本", "valid samples"},
 		{"（含 DNS、建连、TLS、响应头）", " (DNS, connection, TLS and response headers included)"},

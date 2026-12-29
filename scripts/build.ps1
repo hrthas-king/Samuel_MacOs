@@ -1,6 +1,6 @@
 param(
     [ValidateSet('amd64', 'arm64')][string]$Arch = 'amd64',
-    [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9.+_-]*$')][string]$Version = '1.1.2',
+    [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9.+_-]*$')][string]$Version = '1.1.3',
     [string]$Go = 'go'
 )
 $ErrorActionPreference = 'Stop'

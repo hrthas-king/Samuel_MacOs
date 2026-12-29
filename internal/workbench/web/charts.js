@@ -69,7 +69,7 @@
     }
   }
 
-  // 1. Market Intraday Chart (Beijing 10:00 -> next 09:00)
+  // 1. Market intraday chart (exchange window, displayed in Beijing time)
   function renderIntradayChart(canvas, chartData, opts) {
     const colors = themeColors();
     const { ctx, w, h } = setupCanvas(canvas);
@@ -132,12 +132,12 @@
       ctx.setLineDash([]);
     }
 
-    // Segments split by breaks or > 45m gaps
+    // The feed supplies explicit breaks. US sessions join sparse real trades.
     const breaksSet = new Set(chartData.breaks || []);
     const segments = [];
     let seg = [];
     for (let i = 0; i < points.length; i++) {
-      if (i > 0 && (breaksSet.has(i) || ptTime(points[i]) - ptTime(points[i - 1]) > 2700)) {
+      if (i > 0 && (breaksSet.has(i) || (!chartData.usSession && ptTime(points[i]) - ptTime(points[i - 1]) > 2700))) {
         if (seg.length) segments.push(seg);
         seg = [];
       }

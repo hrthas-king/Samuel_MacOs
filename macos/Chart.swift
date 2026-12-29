@@ -60,6 +60,15 @@ struct IntradayPlot: View {
                         Text(percentText(move)).foregroundStyle(changeTint(move, frame.upIsRed))
                     }
                     if pinned == point.time { Image(systemName: "pin.fill").font(.caption2) }
+                } else if chart.usSession == true {
+                    Text(frame.tr("美股 23 小时", "US 23h"))
+                        .help(frame.tr("分时历史来自 Robinhood 和 Yahoo Finance，尾点随最新成交更新。",
+                                       "Intraday history from Robinhood and Yahoo Finance. The last point follows incoming trades."))
+                    if chart.partial == true && !chart.points.isEmpty {
+                        Text(chart.loading ? frame.tr("正在补充分时…", "Loading history…")
+                            : frame.tr("部分报价缺失，连线仅供参考", "Missing quotes · gaps connected"))
+                            .foregroundStyle(.orange)
+                    }
                 } else if chart.sampled {
                     Text(frame.tr("含打开卡片后采样", "Includes quotes observed while open"))
                 } else if chart.base > 0 {
@@ -69,6 +78,12 @@ struct IntradayPlot: View {
                     Text(frame.tr("悬停或点击查看取点", "Hover or click to inspect a point"))
                 }
                 Spacer(minLength: 0)
+                if active == nil, chart.usSession == true, let latest = chart.points.last {
+                    if chart.backupTrade == true {
+                        Text("Robinhood " + String(format: "%.*f", chart.digits, latest.price))
+                    }
+                    Text(frame.tr("更新至", "Through") + " " + chart.window.quoteTime(latest.time))
+                }
             }
             .font(.caption.monospacedDigit())
             .foregroundStyle(.secondary)
@@ -116,7 +131,7 @@ struct IntradayPlot: View {
             let run = points[from..<to]
             if run.count == 1 {
                 chartDot(ctx, points[from], radius: 1.6, tint)
-            } else {
+            } else if chart.usSession != true || points[to - 1].x - points[from].x >= 1 {
                 var part = Path()
                 part.addLines(Array(run))
                 line.addPath(part)

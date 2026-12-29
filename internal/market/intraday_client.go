@@ -21,6 +21,20 @@ func fetchIntraday(parent context.Context, q IntradayQuery) []IntradayPoint {
 	}
 	defer session.close()
 	const maxIntradayBody = 128 << 10
+	if q.robinhood != 0 {
+		path := robinhoodIntradayPath(q.symbol)
+		if q.robinhood == robinhoodTrade {
+			path = "/marketdata/quotes/" + robinhoodSymbol(q.symbol) + "/?bounds=24_5"
+		}
+		status, body, err := doHTTPRequestLimited(ctx, session, "api.robinhood.com", path, false, "GET", nil, maxIntradayBody)
+		if err != nil || status != 200 {
+			return nil
+		}
+		if q.robinhood == robinhoodTrade {
+			return parseRobinhoodTrade(q, body, time.Now())
+		}
+		return parseRobinhoodIntraday(q, body, time.Now())
+	}
 	if q.tencentCode != "" {
 		// During the 09:00–10:00 break the newest exchange date alone
 		// can no longer supply the preceding afternoon.
@@ -45,8 +59,9 @@ func fetchIntraday(parent context.Context, q IntradayQuery) []IntradayPoint {
 			break
 		}
 		if err == nil {
-			if points, err := parseYahooIntraday(q, body, time.Now()); err == nil {
-				return points
+			now := time.Now()
+			if points, err := parseYahooIntraday(q, body, now); err == nil {
+				return alignYahooChartBars(q, points, now)
 			}
 		}
 	}

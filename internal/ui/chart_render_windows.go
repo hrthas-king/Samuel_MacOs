@@ -122,7 +122,13 @@ func (r *chartRaster) render(w, h int32, scale float64, language string, upIsRed
 			foot += "  ·  " + locale.Text(language, view.Reason)
 		}
 	}
-	if series.Sampled {
+	if series.USSession {
+		label := "美股 23 小时"
+		if series.Partial {
+			label = "部分报价缺失，连线仅供参考"
+		}
+		foot = locale.Text(language, label) + "  ·  " + foot
+	} else if series.Sampled {
 		foot = locale.Text(language, "含打开卡片后采样") + "  ·  " + foot
 	}
 	delta := textRun(change, r.change, color, rect{left, r.px(43), right, r.px(93)}, 2|ellipsis)

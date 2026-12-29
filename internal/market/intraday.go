@@ -58,7 +58,7 @@ type IntradayPoint struct {
 	Price float64
 }
 
-// IntradayWindow is the fixed, inclusive time axis shared by every instrument.
+// IntradayWindow is an inclusive time axis, in Unix seconds.
 type IntradayWindow struct {
 	Start int64 `json:"start"`
 	End   int64 `json:"end"`
@@ -92,6 +92,7 @@ type IntradayQuery struct {
 	IntradayWindow
 	symbol, tencentCode string
 	retryAfter          time.Duration
+	robinhood           robinhoodQuery
 }
 
 const yahooIntradayBar = 2 * time.Minute
@@ -266,6 +267,7 @@ type IntradayClient struct {
 
 	mu      sync.Mutex
 	entries map[IntradayQuery]intradayEntry
+	us      usIntradayCache
 }
 
 func (c *IntradayClient) Request(q IntradayQuery) ([]IntradayPoint, bool) {
@@ -280,7 +282,7 @@ func (c *IntradayClient) Request(q IntradayQuery) ([]IntradayPoint, bool) {
 	if entry, ok := c.entries[q]; ok {
 		return entry.points, entry.expires.IsZero()
 	}
-	if c.ctx.Err() != nil {
+	if c.ctx == nil || c.ctx.Err() != nil {
 		return nil, false
 	}
 	if len(c.entries) >= 16 {
@@ -306,6 +308,9 @@ func (c *IntradayClient) Request(q IntradayQuery) ([]IntradayPoint, bool) {
 	}
 	go func() {
 		points := c.fetch(c.ctx, q)
+		if q.robinhood != 0 && len(points) == 0 {
+			ttl = intradayTTL
+		}
 		expires := time.Now().Add(ttl)
 		c.mu.Lock()
 		c.entries[q] = intradayEntry{points, expires}

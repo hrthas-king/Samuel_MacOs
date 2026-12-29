@@ -75,11 +75,13 @@ with TemporaryDirectory() as tmp:
     chart = chart_frame["chart"]
     beijing = timezone(timedelta(hours=8))
     start, end = (datetime.fromtimestamp(chart["window"][key], beijing) for key in ("start", "end"))
-    assert start.strftime("%H:%M:%S") == "10:00:00" and end.strftime("%H:%M:%S") == "09:00:00"
+    from zoneinfo import ZoneInfo
+    ny = ZoneInfo("America/New_York")
+    assert start.astimezone(ny).strftime("%H:%M:%S") == "21:00:00" and end.astimezone(ny).strftime("%H:%M:%S") == "20:00:00"
     assert end - start == timedelta(hours=23)
     stamps = [point["Time"] for point in chart["points"]]
     assert stamps == sorted(set(stamps)) and all(start.timestamp() <= t <= end.timestamp() for t in stamps)
-    assert chart["breaks"] == [i for i in range(1, len(stamps)) if stamps[i] - stamps[i-1] > 15 * 60]
+    assert chart["usSession"] and chart["breaks"] == []
     saved_cfg = json.loads(config.read_text())
     assert saved_cfg["market_group"] == "soxx_smh" and saved_cfg["theme"] == "dark"
     subprocess.run([app, "--check-feed"], input=json.dumps(chart_frame) + "\n", text=True, check=True)

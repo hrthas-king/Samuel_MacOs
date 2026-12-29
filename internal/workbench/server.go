@@ -135,7 +135,7 @@ type pinnedBook struct {
 	at            time.Time
 }
 
-// Server hosts the embedded Samuel Finance 1.1.2 desktop workbench over loopback HTTP + SSE.
+// Server hosts the embedded Samuel Finance desktop workbench over loopback HTTP + SSE.
 type Server struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -180,7 +180,7 @@ type Server struct {
 
 func New(parent context.Context, cfg config.Config, cb Callbacks) (*Server, error) {
 	if cb.Version == "" {
-		cb.Version = "1.1.2"
+		cb.Version = "1.1.3"
 	}
 	var raw [32]byte
 	if _, err := rand.Read(raw[:]); err != nil {
@@ -200,6 +200,7 @@ func New(parent context.Context, cfg config.Config, cb Callbacks) (*Server, erro
 		broadcast:  make(chan struct{}, 1),
 	}
 	s.chartNotify = func() { s.notifySSE() }
+	s.intraday = market.NewIntradayClient(ctx, s.chartNotify)
 	s.portIntraday = market.NewIntradayClient(ctx, s.chartNotify)
 	s.portSvc = portfolio.NewService("")
 	s.portClient = market.NewMenuClient()
@@ -293,6 +294,9 @@ func (s *Server) Close() {
 		cancel()
 	}
 }
+
+// IntradayClient shares the session cache with the native Windows cards.
+func (s *Server) IntradayClient() *market.IntradayClient { return s.intraday }
 
 func (s *Server) Publish(snap app.Snapshot) {
 	s.mu.Lock()
@@ -487,8 +491,7 @@ func (s *Server) buildFrame(startChart bool) framePayload {
 		for _, v := range views {
 			if v.Symbol == activeSym {
 				s.mu.Lock()
-				if s.intraday == nil {
-					s.intraday = market.NewIntradayClient(s.ctx, s.chartNotify)
+				if s.detail == nil {
 					s.detail = market.NewDetailClient(s.ctx, s.chartNotify)
 				}
 				f.Chart = s.updateActiveChartLocked(v, f.Language, time.Now(), startChart)

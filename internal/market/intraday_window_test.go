@@ -57,7 +57,7 @@ func TestHistoryMergesSameWindowAndRejectsLateReplies(t *testing.T) {
 	client := IntradayClient{entries: map[IntradayQuery]intradayEntry{query: {[]IntradayPoint{{w.Start, 99}, {w.Start + 120, 100}}, time.Now().Add(time.Hour)}}}
 	var history IntradayHistory
 	got := history.Read(view, now, &client)
-	if len(got.Points) != 3 || got.Points[2].Time != q.TradeTime || !slices.Equal(got.Breaks, []int{2}) {
+	if len(got.Points) != 3 || got.Points[2].Time != q.TradeTime || len(got.Breaks) != 0 || !got.Partial {
 		t.Fatalf("extended bars and observed overnight trade: %+v", got)
 	}
 	client.entries[query] = intradayEntry{}

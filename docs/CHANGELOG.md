@@ -1,5 +1,15 @@
 # 更新记录 (Changelog)
 
+## Samuel Finance 1.1.3
+
+2026-12-29 · [Windows 和 macOS 下载](https://github.com/hrthas-king/Samuel_MacOs/releases/tag/v1.1.3) · [发布说明](releases/v1.1.3.md)
+
+- 修复美股股票和 ETF 夜盘卡片只有一个点或一根短竖线的问题。程序为当前组合预取 Robinhood 的 5 分钟历史，开卡后合并 Yahoo Finance 分时与最新成交。
+- 23 小时横轴按纽约时间切换交易日，自动适配冬夏令时。每日暂停时段和周末保留上一个交易窗口。
+- 切换标的、关闭重开或在同一交易窗口重启应用时复用已有行情。`us_intraday.json` 最多缓存 16 个标的，包含代码、时间和价格。
+- 主报价暂缺或过旧时，分时图会尝试用带成交时间的备用价格更新。历史缺口超过 15 分钟时显示提示并连接相邻实价。连线不生成交易记录，备用价不参与持仓估值或收益计算。
+- macOS 卡片显示最新点的北京时间，精确到秒。Windows 任务栏卡片与工作台共享分时缓存。指数、期货和其他市场仍保留休市间隔。
+
 ## Samuel Finance 1.1.2
 
 - 正式推出 **Windows 完整版（amd64 / arm64）**：单文件 `Samuel Finance.exe` 保留原生 Win32 透明任务栏悬浮条、系统托盘与 Fluent 菜单（新增主题外观切换与工作台入口），并内置本地安全回环桌面工作台与 `sentinel` 命令行支持，与 macOS 1.1.2 实现持仓、收益曲线、AI 总结（含 Windows Terminal / PowerShell 实时进度与隐私阶段模式）、记账与投资转入联动、美股宏观择时及原生 Excel 导出的 100% 功能对齐。
